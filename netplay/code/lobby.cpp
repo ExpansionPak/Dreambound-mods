@@ -227,9 +227,12 @@ std::string Trim(const std::string& s)
     return a == std::string::npos ? "" : s.substr(a, b - a + 1);
 }
 
+// netplay.txt matchmaker overrides
+constexpr const char* kDefaultMatchmaker = "mm.jellyquest.dpdns.org:52848";
+
 void ReadConfig()
 {
-    L.mmText.clear();
+    L.mmText = kDefaultMatchmaker;
     std::ifstream file(L.root + "/netplay.txt");
     for (std::string line; std::getline(file, line);) {
         line = Trim(line);

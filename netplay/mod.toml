@@ -1,6 +1,6 @@
 id = "netplay"
 name = "Netplay"
-version = "0.2.0"
+version = "0.2.1"
 description = "Play Dreambound online with up to 4 friends!"
 game = "SUKE01"
 keep = ["netplay.txt"]
