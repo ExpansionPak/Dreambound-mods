@@ -1,0 +1,9 @@
+id = "skip-strap"
+name = "Skip Strap Screen"
+version = "0.1.0"
+description = "Skip the wrist strap screen at boot"
+game = "SUKE01"
+
+[code]
+linux = "code/skip-strap.so"
+windows = "code/skip-strap.dll"
