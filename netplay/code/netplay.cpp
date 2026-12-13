@@ -172,8 +172,21 @@ bool ParseAddr(const std::string& text, sockaddr_storage& out, SockLen& len)
     addrinfo hints{};
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_DGRAM;
+    hints.ai_protocol = IPPROTO_UDP;
     addrinfo* res = nullptr;
-    if (getaddrinfo(host.c_str(), port.c_str(), &hints, &res) != 0 || !res) {
+    const int error = getaddrinfo(host.c_str(), port.c_str(), &hints, &res);
+    if (error != 0 || !res) {
+#ifdef _WIN32
+        Log("getaddrinfo(%s): %d (WSA %d)", text.c_str(), error, WSAGetLastError());
+#else
+        Log("getaddrinfo(%s): %s", text.c_str(), gai_strerror(error));
+#endif
+        return false;
+    }
+    if (res->ai_addrlen > sizeof(out) ||
+        (res->ai_family != AF_INET && res->ai_family != AF_INET6)) {
+        freeaddrinfo(res);
+        Log("unsupported peer address: %s", text.c_str());
         return false;
     }
     std::memcpy(&out, res->ai_addr, res->ai_addrlen);
@@ -265,7 +278,7 @@ bool Configure(const char* root)
     }
     for (uint32_t i = 0; i < g.players; ++i) {
         if (!ParseAddr(list[i], g.peers[i].addr, g.peers[i].addrLen)) {
-            Log("can't resolve %s, off", list[i].c_str());
+            Log("peer %u address invalid, off", i + 1);
             return false;
         }
     }
@@ -274,10 +287,6 @@ bool Configure(const char* root)
 
 bool OpenSocket()
 {
-#ifdef _WIN32
-    WSADATA wsa;
-    WSAStartup(MAKEWORD(2, 2), &wsa);
-#endif
     const sockaddr_storage& self = g.peers[g.slot].addr;
     g.sock = static_cast<int>(socket(self.ss_family, SOCK_DGRAM, IPPROTO_UDP));
     if (g.sock < 0) {
@@ -855,6 +864,14 @@ extern "C" WC_MOD_EXPORT int wc_mod_init(const WcModApi* modApi, const WcModInfo
     LobbyInit(info->root);
     api->export_fn(info, "netplay.info", reinterpret_cast<void*>(&NetplayInfoExport));
     MenuInstall();
+#ifdef _WIN32
+    WSADATA wsa{};
+    const int winsockResult = WSAStartup(MAKEWORD(2, 2), &wsa);
+    if (winsockResult != 0) {
+        Log("Winsock initialization failed (%d)", winsockResult);
+        return 1;
+    }
+#endif
     g.root = info->root;
     if (!Configure(info->root) || !OpenSocket()) {
         return 0;

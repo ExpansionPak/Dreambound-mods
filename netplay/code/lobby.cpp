@@ -310,11 +310,6 @@ bool OpenSocket()
         MenuLog("no matchmaker set in netplay.txt");
         return false;
     }
-#ifdef _WIN32
-    // before getaddrinfo
-    WSADATA wsa;
-    WSAStartup(MAKEWORD(2, 2), &wsa);
-#endif
     if (!Resolve(L.mmText, L.mm)) {
         MenuLog("can't resolve matchmaker %s", L.mmText.c_str());
         return false;
