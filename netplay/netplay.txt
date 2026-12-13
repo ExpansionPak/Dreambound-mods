@@ -1,0 +1,9 @@
+# every player lists the same peers, in the same order
+# slot = your position in that list, from 0
+# slot = 0
+peers = 127.0.0.1:7000, 127.0.0.1:7001
+delay = 3
+# online menu
+# matchmaker = host:port
+# name = Kirby
+# online_delay = auto (from ping) or a frame count

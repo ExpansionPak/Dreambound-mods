@@ -1,0 +1,1267 @@
+// online lobby: matchmaker client, punching, host save to guests, restart into lockstep
+// matchmaker: "DBMM" v1 udp, address from netplay.txt
+
+#include "lobby.h"
+
+std::string JoinNames();
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <process.h>
+using SockLen = int;
+#define CloseSock closesocket
+#else
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <signal.h>
+#include <spawn.h>
+#include <sys/socket.h>
+#include <unistd.h>
+using SockLen = socklen_t;
+#define CloseSock close
+
+extern char** environ;
+#endif
+
+#ifdef _WIN32
+static void SetEnv(const char* name, const char* value) { _putenv_s(name, value); }
+static void UnsetEnv(const char* name) { _putenv_s(name, ""); }
+#else
+static void SetEnv(const char* name, const char* value) { setenv(name, value, 1); }
+static void UnsetEnv(const char* name) { unsetenv(name); }
+#endif
+
+void MenuLog(const char* fmt, ...);
+
+namespace fs = std::filesystem;
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+constexpr uint8_t kMmVersion = 1;
+constexpr uint8_t kHost = 1;
+constexpr uint8_t kJoin = 2;
+constexpr uint8_t kList = 3;
+constexpr uint8_t kLeave = 4;
+constexpr uint8_t kStart = 5;
+constexpr uint8_t kRoom = 0x81;
+constexpr uint8_t kRooms = 0x82;
+constexpr uint8_t kError = 0x83;
+constexpr uint8_t kRelay = 6;
+constexpr uint8_t kRelayed = 0x84;
+// no direct path by then: ask for a relay
+constexpr auto kRelayAfter = std::chrono::seconds(3);
+constexpr auto kRelayAskEvery = std::chrono::seconds(1);
+constexpr uint8_t kErrNoRoom = 2;
+
+// p2p between lobby members
+constexpr uint32_t kHello = 0x48504244; // DBPH
+constexpr uint32_t kChunk = 0x56534244; // DBSV
+constexpr uint32_t kChunkAck = 0x41534244; // DBSA
+constexpr uint32_t kChunkSize = 1024;
+constexpr uint32_t kWindow = 16;
+
+// bump when lockstep or save sync changes
+constexpr uint32_t kBuild = 2;
+
+constexpr auto kKeepalive = std::chrono::milliseconds(2000);
+constexpr auto kPunchEvery = std::chrono::milliseconds(200);
+// auto delay: frames covering worst one-way trip plus jitter
+constexpr uint32_t kMinSamples = 5;
+constexpr uint32_t kRttKeep = 16;
+constexpr double kFrameMs = 1000.0 / 60.0;
+constexpr double kJitterMs = 10.0;
+constexpr uint32_t kMaxDelay = 8;
+constexpr size_t kNameMax = 20;
+// hello flags
+constexpr uint8_t kHelloLocked = 1;
+constexpr uint8_t kHelloBye = 2;
+// no hello this long: off the player list
+constexpr auto kHelloStale = std::chrono::seconds(3);
+constexpr auto kMmSilence = std::chrono::seconds(8);
+constexpr auto kResendEvery = std::chrono::milliseconds(100);
+
+// printable ascii, menu font safe
+std::string CleanName(const std::string& in)
+{
+    std::string out;
+    for (char c : in) {
+        if (c >= 0x20 && c < 0x7F && out.size() < kNameMax) {
+            out += c;
+        }
+    }
+    return out.empty() ? "Dreambound Player" : out;
+}
+
+struct Member {
+    bool present = false;
+    sockaddr_in pub{};
+    sockaddr_in local{};
+    // whatever answered a hello
+    sockaddr_in heard{};
+    bool reachable = false;
+    // save upload to this guest
+    uint32_t acked = 0;
+    Clock::time_point lastSend{};
+    // ping: their last stamp, when it came
+    uint32_t theirStamp = 0;
+    Clock::time_point stampAt{};
+    bool haveStamp = false;
+    std::array<uint32_t, kRttKeep> rtt{};
+    uint32_t samples = 0;
+    // their worst rtt to anyone, delay they confirmed
+    uint32_t reportedRtt = 0;
+    uint8_t ackedDelay = 0;
+    std::string name;
+    // fallback through the matchmaker box
+    Clock::time_point joinedAt{};
+    Clock::time_point relayAsked{};
+    sockaddr_in relay{};
+    bool direct = false;
+    Clock::time_point lastHello{};
+};
+
+struct Lobby {
+    int sock = -1;
+    sockaddr_in mm{};
+    sockaddr_in local{};
+    uint32_t fp = 0;
+    LobbyPhase phase = LobbyPhase::Idle;
+    uint32_t code = 0;
+    uint32_t slot = 0;
+    uint32_t cap = 4;
+    bool started = false;
+    std::array<Member, 4> members{};
+    Clock::time_point lastMm{};
+    Clock::time_point lastKeep{};
+    Clock::time_point lastPunch{};
+    Clock::time_point lastList{};
+    // host: file blob, guest: received
+    std::vector<uint8_t> save;
+    uint32_t saveTotal = 0;
+    uint32_t saveHave = 0;
+    bool saveDone = false;
+    std::string mmText;
+    std::string name = "Dreambound Player";
+    // "auto" or a fixed frame count
+    std::string delay = "auto";
+    // host: locked pick, guest: host's locked pick
+    uint32_t sessionDelay = 0;
+    std::string root;
+    LobbyNote note = LobbyNote::None;
+    std::vector<LobbyRoom> rooms;
+};
+Lobby L;
+
+void Put32(std::vector<uint8_t>& b, uint32_t v)
+{
+    for (int i = 0; i < 4; ++i) {
+        b.push_back(static_cast<uint8_t>(v >> (i * 8)));
+    }
+}
+
+uint32_t Get32(const uint8_t* p)
+{
+    return p[0] | (p[1] << 8) | (p[2] << 16) | (static_cast<uint32_t>(p[3]) << 24);
+}
+
+void PutAddr(std::vector<uint8_t>& b, const sockaddr_in& a)
+{
+    const uint8_t* ip = reinterpret_cast<const uint8_t*>(&a.sin_addr.s_addr);
+    b.insert(b.end(), ip, ip + 4);
+    const uint16_t port = ntohs(a.sin_port);
+    b.push_back(static_cast<uint8_t>(port));
+    b.push_back(static_cast<uint8_t>(port >> 8));
+}
+
+sockaddr_in GetAddr(const uint8_t* p)
+{
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    std::memcpy(&a.sin_addr.s_addr, p, 4);
+    a.sin_port = htons(static_cast<uint16_t>(p[4] | (p[5] << 8)));
+    return a;
+}
+
+bool Same(const sockaddr_in& a, const sockaddr_in& b)
+{
+    return a.sin_addr.s_addr == b.sin_addr.s_addr && a.sin_port == b.sin_port;
+}
+
+std::string AddrText(const sockaddr_in& a)
+{
+    char ip[INET_ADDRSTRLEN] = {};
+    inet_ntop(AF_INET, &a.sin_addr, ip, sizeof(ip));
+    return std::string(ip) + ":" + std::to_string(ntohs(a.sin_port));
+}
+
+std::string CodeText(uint32_t code)
+{
+    char c[5] = {};
+    std::memcpy(c, &code, 4);
+    return c;
+}
+
+std::string Trim(const std::string& s)
+{
+    const size_t a = s.find_first_not_of(" \t\r\n\"");
+    const size_t b = s.find_last_not_of(" \t\r\n\"");
+    return a == std::string::npos ? "" : s.substr(a, b - a + 1);
+}
+
+void ReadConfig()
+{
+    L.mmText.clear();
+    std::ifstream file(L.root + "/netplay.txt");
+    for (std::string line; std::getline(file, line);) {
+        line = Trim(line);
+        const size_t eq = line.find('=');
+        if (line.empty() || line[0] == '#' || eq == std::string::npos) {
+            continue;
+        }
+        const std::string key = Trim(line.substr(0, eq));
+        const std::string value = Trim(line.substr(eq + 1));
+        if (key == "matchmaker") {
+            L.mmText = value;
+        } else if (key == "name") {
+            L.name = CleanName(value);
+        } else if (key == "online_delay") {
+            L.delay = value;
+        }
+    }
+    if (const char* e = std::getenv("DREAMBOUND_MM")) {
+        L.mmText = e;
+    }
+}
+
+bool Resolve(const std::string& text, sockaddr_in& out)
+{
+    const size_t colon = text.rfind(':');
+    if (colon == std::string::npos) {
+        return false;
+    }
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    addrinfo* res = nullptr;
+    if (getaddrinfo(text.substr(0, colon).c_str(), text.substr(colon + 1).c_str(), &hints, &res) != 0 || !res) {
+        return false;
+    }
+    std::memcpy(&out, res->ai_addr, sizeof(sockaddr_in));
+    freeaddrinfo(res);
+    return true;
+}
+
+// lan ip toward the matchmaker
+sockaddr_in LocalIp()
+{
+    sockaddr_in a{};
+    const int s = static_cast<int>(socket(AF_INET, SOCK_DGRAM, 0));
+    if (s >= 0) {
+        connect(s, reinterpret_cast<const sockaddr*>(&L.mm), sizeof(L.mm));
+        SockLen len = sizeof(a);
+        getsockname(s, reinterpret_cast<sockaddr*>(&a), &len);
+        CloseSock(s);
+    }
+    return a;
+}
+
+uint32_t Fingerprint()
+{
+    // fnv1a over game + build
+    uint32_t h = 2166136261u;
+    for (const char* p = "SUKE01"; *p; ++p) {
+        h = (h ^ static_cast<uint8_t>(*p)) * 16777619u;
+    }
+    for (int i = 0; i < 4; ++i) {
+        h = (h ^ ((kBuild >> (i * 8)) & 0xFF)) * 16777619u;
+    }
+    return h;
+}
+
+bool OpenSocket()
+{
+    if (L.sock >= 0) {
+        return true;
+    }
+    ReadConfig();
+    if (L.mmText.empty()) {
+        MenuLog("no matchmaker set in netplay.txt");
+        return false;
+    }
+    if (!Resolve(L.mmText, L.mm)) {
+        MenuLog("can't resolve matchmaker %s", L.mmText.c_str());
+        return false;
+    }
+#ifdef _WIN32
+    WSADATA wsa;
+    WSAStartup(MAKEWORD(2, 2), &wsa);
+    L.sock = static_cast<int>(socket(AF_INET, SOCK_DGRAM, 0));
+    if (L.sock < 0) {
+        return false;
+    }
+    u_long nb = 1;
+    ioctlsocket(L.sock, FIONBIO, &nb);
+#else
+    L.sock = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (L.sock < 0) {
+        return false;
+    }
+    // kernel arrival time for pings
+    const int on = 1;
+    setsockopt(L.sock, SOL_SOCKET, SO_TIMESTAMPNS, &on, sizeof(on));
+#endif
+    sockaddr_in any{};
+    any.sin_family = AF_INET;
+    if (bind(L.sock, reinterpret_cast<sockaddr*>(&any), sizeof(any)) != 0) {
+        CloseSock(L.sock);
+        L.sock = -1;
+        return false;
+    }
+    SockLen len = sizeof(any);
+    getsockname(L.sock, reinterpret_cast<sockaddr*>(&any), &len);
+    L.local = LocalIp();
+    L.local.sin_port = any.sin_port;
+    L.fp = Fingerprint();
+    MenuLog("lobby socket %s, matchmaker %s", AddrText(L.local).c_str(), L.mmText.c_str());
+    return true;
+}
+
+void Send(const sockaddr_in& to, const std::vector<uint8_t>& b)
+{
+    sendto(L.sock, reinterpret_cast<const char*>(b.data()), static_cast<int>(b.size()), 0, reinterpret_cast<const sockaddr*>(&to), sizeof(to));
+}
+
+std::vector<uint8_t> MmHeader(uint8_t kind)
+{
+    std::vector<uint8_t> b = {'D', 'B', 'M', 'M', kMmVersion, kind};
+    Put32(b, L.fp);
+    return b;
+}
+
+void SendHost()
+{
+    auto b = MmHeader(kHost);
+    b.push_back(4);
+    PutAddr(b, L.local);
+    char name[16] = {};
+    std::strncpy(name, L.name.c_str(), sizeof(name));
+    b.insert(b.end(), name, name + 16);
+    Send(L.mm, b);
+}
+
+void SendJoin()
+{
+    auto b = MmHeader(kJoin);
+    Put32(b, L.code);
+    PutAddr(b, L.local);
+    Send(L.mm, b);
+}
+
+void SendCode(uint8_t kind)
+{
+    auto b = MmHeader(kind);
+    Put32(b, L.code);
+    Send(L.mm, b);
+}
+
+void Reset()
+{
+    L.phase = LobbyPhase::Idle;
+    L.code = 0;
+    L.slot = 0;
+    L.started = false;
+    L.members = {};
+    L.save.clear();
+    L.saveTotal = 0;
+    L.saveHave = 0;
+    L.saveDone = false;
+    L.sessionDelay = 0;
+    L.rooms.clear();
+}
+
+uint32_t NowMs(Clock::time_point at = Clock::now())
+{
+    return static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(at.time_since_epoch()).count());
+}
+
+// lowest recent ping, rest is per-frame poll noise
+uint32_t MemberRtt(const Member& m)
+{
+    const uint32_t n = std::min(m.samples, kRttKeep);
+    if (!n) {
+        return 0;
+    }
+    return *std::min_element(m.rtt.begin(), m.rtt.begin() + n);
+}
+
+uint32_t WorstRtt()
+{
+    uint32_t worst = 0;
+    for (uint32_t i = 0; i < 4; ++i) {
+        const Member& m = L.members[i];
+        if (m.present && i != L.slot) {
+            worst = std::max({worst, MemberRtt(m), m.reportedRtt});
+        }
+    }
+    return worst;
+}
+
+uint32_t DelayFor(uint32_t rttMs)
+{
+    const int fixed = std::atoi(L.delay.c_str());
+    if (fixed > 0) {
+        return static_cast<uint32_t>(std::min<int>(fixed, 30));
+    }
+    const uint32_t frames = static_cast<uint32_t>(std::ceil((rttMs / 2.0 + kJitterMs) / kFrameMs));
+    return std::clamp<uint32_t>(frames, 1, kMaxDelay);
+}
+
+bool EnoughPings()
+{
+    for (uint32_t i = 0; i < 4; ++i) {
+        const Member& m = L.members[i];
+        if (m.present && i != L.slot && m.samples < kMinSamples) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fs::path NandRoot()
+{
+    if (const char* e = std::getenv("DREAMBOUND_NAND_ROOT"); e && *e) {
+        return e;
+    }
+    // mods/netplay -> UserData/NAND
+    return fs::path(L.root).parent_path().parent_path() / "NAND";
+}
+
+const char* kSaveDir = "title/00010004/53554b45/data";
+
+// blob: u32 len + savedata.dat, u32 len + banner.bin
+bool LoadSave()
+{
+    L.save.clear();
+    for (const char* name : {"savedata.dat", "banner.bin"}) {
+        std::ifstream f(NandRoot() / kSaveDir / name, std::ios::binary);
+        std::vector<uint8_t> data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        Put32(L.save, static_cast<uint32_t>(data.size()));
+        L.save.insert(L.save.end(), data.begin(), data.end());
+    }
+    L.saveTotal = static_cast<uint32_t>(L.save.size());
+    MenuLog("host save %u bytes", L.saveTotal);
+    return L.saveTotal > 8;
+}
+
+fs::path SessionRoot()
+{
+    return fs::absolute(fs::path(L.root)).parent_path().parent_path() / "NetplaySession";
+}
+
+// per slot, two local copies never share one
+fs::path SessionNand()
+{
+    return SessionRoot() / ("p" + std::to_string(L.slot + 1)) / "NAND";
+}
+
+bool WriteSessionNand()
+{
+    std::error_code ec;
+    const fs::path nand = SessionNand();
+    fs::remove_all(nand, ec);
+    fs::create_directories(nand / kSaveDir, ec);
+    size_t at = 0;
+    for (const char* name : {"savedata.dat", "banner.bin"}) {
+        if (at + 4 > L.save.size()) {
+            return false;
+        }
+        const uint32_t n = Get32(&L.save[at]);
+        at += 4;
+        if (at + n > L.save.size()) {
+            return false;
+        }
+        std::ofstream f(nand / kSaveDir / name, std::ios::binary | std::ios::trunc);
+        f.write(reinterpret_cast<const char*>(&L.save[at]), n);
+        at += n;
+        if (!f) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+// lockstep slots are the present members, packed
+void LobbyRestart()
+{
+    std::string peers;
+    uint32_t mySlot = 0;
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < 4; ++i) {
+        const Member& m = L.members[i];
+        if (!m.present) {
+            continue;
+        }
+        if (i == L.slot) {
+            mySlot = n;
+            peers += "0.0.0.0:" + std::to_string(ntohs(L.local.sin_port));
+        } else {
+            peers += AddrText(m.reachable ? m.heard : m.pub);
+        }
+        peers += ",";
+        ++n;
+    }
+    peers.pop_back();
+    // everyone on a copy of the host save, real saves untouched
+    if (!WriteSessionNand()) {
+        MenuLog("session save write failed");
+        return;
+    }
+    const std::string nand = SessionNand().string();
+    SetEnv("DREAMBOUND_NAND_ROOT", nand.c_str());
+    SetEnv("DREAMBOUND_NET_SLOT", std::to_string(mySlot).c_str());
+    SetEnv("DREAMBOUND_NET_PEERS", peers.c_str());
+    SetEnv("DREAMBOUND_NET_DELAY", std::to_string(L.sessionDelay).c_str());
+    // carried into the session for netplay.info
+    SetEnv("DREAMBOUND_NET_ROOM", LobbyCodeText(L.code).c_str());
+    SetEnv("DREAMBOUND_NET_NAMES", JoinNames().c_str());
+    MenuLog("restarting into session: slot %u peers %s", mySlot, peers.c_str());
+    if (L.sock >= 0) {
+        CloseSock(L.sock);
+        L.sock = -1;
+    }
+    SpawnSelf();
+}
+
+#ifdef _WIN32
+void SpawnSelf()
+{
+    wchar_t exe[MAX_PATH * 4] = {};
+    if (GetModuleFileNameW(nullptr, exe, MAX_PATH * 4) == 0) {
+        MenuLog("restart failed, no exe path");
+        return;
+    }
+    std::wstring line = GetCommandLineW();
+    std::fflush(nullptr);
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(exe, line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        MenuLog("restart failed (%lu)", GetLastError());
+        return;
+    }
+    MenuLog("session started as pid %lu", pi.dwProcessId);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    std::fflush(nullptr);
+    _exit(0);
+}
+#else
+void SpawnSelf()
+{
+    std::ifstream cmd("/proc/self/cmdline", std::ios::binary);
+    std::string all((std::istreambuf_iterator<char>(cmd)), std::istreambuf_iterator<char>());
+    std::vector<std::string> args;
+    for (size_t at = 0; at < all.size();) {
+        const size_t end = all.find('\0', at);
+        args.push_back(all.substr(at, end - at));
+        at = end == std::string::npos ? all.size() : end + 1;
+    }
+    std::vector<char*> argv;
+    for (auto& a : args) {
+        argv.push_back(a.data());
+    }
+    argv.push_back(nullptr);
+    std::fflush(nullptr);
+    // fresh process, clean signals, only stdio
+    char exe[4096] = {};
+    const ssize_t exeLen = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+    if (exeLen <= 0) {
+        MenuLog("restart failed, no exe path");
+        return;
+    }
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+    sigset_t noSignals;
+    sigset_t allSignals;
+    sigemptyset(&noSignals);
+    sigfillset(&allSignals);
+    posix_spawnattr_setsigmask(&attr, &noSignals);
+    posix_spawnattr_setsigdefault(&attr, &allSignals);
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSID);
+    posix_spawn_file_actions_t files;
+    posix_spawn_file_actions_init(&files);
+    // our stdio is the runtime's log pipe, gone once we exit
+    const char* outFd = std::getenv("DREAMBOUND_STDOUT_FD");
+    const char* errFd = std::getenv("DREAMBOUND_STDERR_FD");
+    if (outFd && errFd) {
+        posix_spawn_file_actions_adddup2(&files, std::atoi(outFd), 1);
+        posix_spawn_file_actions_adddup2(&files, std::atoi(errFd), 2);
+    } else {
+        posix_spawn_file_actions_addopen(&files, 1, "/dev/null", O_WRONLY, 0);
+        posix_spawn_file_actions_addopen(&files, 2, "/dev/null", O_WRONLY, 0);
+    }
+    posix_spawn_file_actions_addclosefrom_np(&files, 3);
+    pid_t pid = 0;
+    const int err = posix_spawn(&pid, exe, &files, &attr, argv.data(), environ);
+    posix_spawn_file_actions_destroy(&files);
+    posix_spawnattr_destroy(&attr);
+    if (err != 0) {
+        MenuLog("restart failed (%d)", err);
+        return;
+    }
+    MenuLog("session started as pid %d", static_cast<int>(pid));
+    std::fflush(nullptr);
+    _exit(0);
+}
+#endif
+
+namespace {
+
+void OnRoom(const uint8_t* p, size_t n)
+{
+    if (n < 13 + 4 * 13) {
+        return;
+    }
+    if (L.phase == LobbyPhase::Searching || L.phase == LobbyPhase::Hosting) {
+        L.phase = LobbyPhase::InRoom;
+    }
+    L.code = Get32(p + 6);
+    L.slot = p[10];
+    L.started = p[11] != 0;
+    L.cap = p[12];
+    for (uint32_t i = 0; i < 4; ++i) {
+        const uint8_t* e = p + 13 + i * 13;
+        Member& m = L.members[i];
+        const bool present = e[0] != 0;
+        const sockaddr_in pub = GetAddr(e + 1);
+        if (!present || !m.present || !Same(m.pub, pub)) {
+            m = Member{};
+            m.joinedAt = Clock::now();
+        }
+        m.present = present;
+        m.pub = pub;
+        m.local = GetAddr(e + 7);
+    }
+}
+
+bool ForceRelay()
+{
+    static const bool force = std::getenv("DREAMBOUND_FORCE_RELAY") != nullptr;
+    return force;
+}
+
+void OnRelayed(const uint8_t* p, size_t n)
+{
+    if (n < 13 || Get32(p + 6) != L.code || p[10] >= 4) {
+        return;
+    }
+    Member& m = L.members[p[10]];
+    const uint16_t port = static_cast<uint16_t>(p[11] | (p[12] << 8));
+    if (!m.present || !port || m.relay.sin_port == htons(port)) {
+        return;
+    }
+    m.relay = L.mm;
+    m.relay.sin_port = htons(port);
+    MenuLog("relay to player %u on port %u", p[10] + 1, port);
+}
+
+void OnHello(const uint8_t* p, size_t n, const sockaddr_in& from, Clock::time_point arrived)
+{
+    if (n < 9 || Get32(p + 4) != L.code || p[8] >= 4) {
+        return;
+    }
+    Member& m = L.members[p[8]];
+    if (!m.present) {
+        return;
+    }
+    m.lastHello = arrived;
+    if (n >= 24) {
+        const uint8_t flags = p[9];
+        if (flags & kHelloBye) {
+            MenuLog("player %u closed the game", p[8] + 1);
+            if (p[8] == 0 && L.slot != 0) {
+                Reset();
+                L.note = LobbyNote::HostLeft;
+            } else {
+                m = Member{};
+            }
+            return;
+        }
+        m.theirStamp = Get32(p + 10);
+        m.stampAt = arrived;
+        m.haveStamp = true;
+        const uint32_t echo = Get32(p + 14);
+        if (echo) {
+            const uint32_t rtt = NowMs(arrived) - echo;
+            if (rtt < 5000) {
+                m.rtt[m.samples % kRttKeep] = rtt;
+                ++m.samples;
+            }
+        }
+        m.reportedRtt = Get32(p + 18) & 0xFFFF;
+        const uint8_t delay = p[22];
+        if (p[8] == 0 && L.slot != 0 && (flags & kHelloLocked) && delay && L.sessionDelay != delay) {
+            L.sessionDelay = delay;
+            MenuLog("host picked delay %u", delay);
+        }
+        if (L.slot == 0) {
+            m.ackedDelay = (flags & kHelloLocked) ? delay : 0;
+        }
+        if (n >= 25 && p[24] <= kNameMax && n >= 25u + p[24]) {
+            const std::string name = CleanName(std::string(reinterpret_cast<const char*>(p + 25), p[24]));
+            if (name != m.name) {
+                m.name = name;
+                MenuLog("player %u is %s", p[8] + 1, name.c_str());
+            }
+        }
+    }
+    const bool viaRelay = m.relay.sin_port && Same(from, m.relay);
+    if (!viaRelay && ForceRelay()) {
+        return;
+    }
+    // direct beats relay once seen
+    if (viaRelay && m.direct) {
+        return;
+    }
+    if (!m.reachable || (!viaRelay && !m.direct)) {
+        MenuLog("player %u reachable at %s%s", p[8] + 1, AddrText(from).c_str(), viaRelay ? " (relay)" : "");
+    }
+    m.reachable = true;
+    m.direct = !viaRelay;
+    m.heard = from;
+}
+
+// guest side
+void OnChunk(const uint8_t* p, size_t n, const sockaddr_in& from)
+{
+    if (L.slot == 0 || n < 16 || Get32(p + 4) != L.code) {
+        return;
+    }
+    const uint32_t off = Get32(p + 8);
+    const uint32_t total = Get32(p + 12);
+    const uint32_t len = static_cast<uint32_t>(n - 16);
+    if (total > (1u << 24)) {
+        return;
+    }
+    if (L.saveTotal != total) {
+        L.save.assign(total, 0);
+        L.saveTotal = total;
+        L.saveHave = 0;
+    }
+    if (off == L.saveHave && off + len <= total) {
+        std::memcpy(&L.save[off], p + 16, len);
+        L.saveHave += len;
+    }
+    if (L.saveHave == total && !L.saveDone) {
+        L.saveDone = true;
+        MenuLog("got host save, %u bytes", total);
+    }
+    std::vector<uint8_t> b;
+    Put32(b, kChunkAck);
+    Put32(b, L.code);
+    Put32(b, L.saveHave);
+    Send(from, b);
+}
+
+// host side
+void OnChunkAck(const uint8_t* p, size_t n, const sockaddr_in& from)
+{
+    if (L.slot != 0 || n < 12 || Get32(p + 4) != L.code) {
+        return;
+    }
+    for (Member& m : L.members) {
+        if (m.present && m.reachable && Same(m.heard, from)) {
+            m.acked = std::max(m.acked, Get32(p + 8));
+        }
+    }
+}
+
+void Receive()
+{
+    uint8_t buf[2048];
+    for (;;) {
+        sockaddr_in from{};
+#ifdef _WIN32
+        SockLen len = sizeof(from);
+        const int n = recvfrom(L.sock, reinterpret_cast<char*>(buf), sizeof(buf), 0, reinterpret_cast<sockaddr*>(&from), &len);
+        const auto arrived = Clock::now();
+#else
+        socklen_t len = sizeof(from);
+        iovec iov{buf, sizeof(buf)};
+        alignas(cmsghdr) char ctrl[64];
+        msghdr msg{};
+        msg.msg_name = &from;
+        msg.msg_namelen = len;
+        msg.msg_iov = &iov;
+        msg.msg_iovlen = 1;
+        msg.msg_control = ctrl;
+        msg.msg_controllen = sizeof(ctrl);
+        const ssize_t n = recvmsg(L.sock, &msg, 0);
+        auto arrived = Clock::now();
+        for (cmsghdr* c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c)) {
+            if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_TIMESTAMPNS) {
+                timespec ts{};
+                std::memcpy(&ts, CMSG_DATA(c), sizeof(ts));
+                timespec real{};
+                clock_gettime(CLOCK_REALTIME, &real);
+                const int64_t ageNs = (int64_t(real.tv_sec) - ts.tv_sec) * 1000000000 + (real.tv_nsec - ts.tv_nsec);
+                if (ageNs > 0 && ageNs < 1000000000) {
+                    arrived -= std::chrono::nanoseconds(ageNs);
+                }
+            }
+        }
+#endif
+        if (n <= 0) {
+            return;
+        }
+        if (Same(from, L.mm)) {
+            if (n < 6 || std::memcmp(buf, "DBMM", 4) != 0) {
+                continue;
+            }
+            L.lastMm = Clock::now();
+            if (buf[5] == kRelayed) {
+                OnRelayed(buf, static_cast<size_t>(n));
+            } else if (buf[5] == kRoom) {
+                OnRoom(buf, static_cast<size_t>(n));
+            } else if (buf[5] == kRooms && L.phase == LobbyPhase::Browsing && n >= 7) {
+                L.rooms.clear();
+                const uint32_t count = buf[6];
+                for (uint32_t i = 0; i < count && 7 + (i + 1) * 22 <= static_cast<uint32_t>(n); ++i) {
+                    const uint8_t* e = buf + 7 + i * 22;
+                    L.rooms.push_back({Get32(e), e[4], e[5]});
+                }
+            } else if (buf[5] == kError && n >= 7) {
+                MenuLog("matchmaker error %u", buf[6]);
+                if (buf[6] == kErrNoRoom && L.phase == LobbyPhase::InRoom && L.slot != 0) {
+                    Reset();
+                    L.note = LobbyNote::HostLeft;
+                } else if (L.phase == LobbyPhase::Searching) {
+                    // full or gone, back to the list
+                    L.code = 0;
+                    L.phase = LobbyPhase::Browsing;
+                    L.lastList = {};
+                    L.note = LobbyNote::JoinFailed;
+                }
+            }
+            continue;
+        }
+        if (n < 4 || L.phase != LobbyPhase::InRoom) {
+            continue;
+        }
+        switch (Get32(buf)) {
+        case kHello:
+            OnHello(buf, static_cast<size_t>(n), from, arrived);
+            break;
+        case kChunk:
+            OnChunk(buf, static_cast<size_t>(n), from);
+            break;
+        case kChunkAck:
+            OnChunkAck(buf, static_cast<size_t>(n), from);
+            break;
+        default:
+            break;
+        }
+    }
+}
+
+void Punch(uint8_t extra = 0)
+{
+    const uint32_t worst = WorstRtt();
+    for (uint32_t i = 0; i < 4; ++i) {
+        const Member& m = L.members[i];
+        if (!m.present || i == L.slot) {
+            continue;
+        }
+        std::vector<uint8_t> b;
+        Put32(b, kHello);
+        Put32(b, L.code);
+        b.push_back(static_cast<uint8_t>(L.slot));
+        // guests echo the host's lock back
+        b.push_back(static_cast<uint8_t>((L.sessionDelay ? kHelloLocked : 0) | extra));
+        Put32(b, NowMs() | 1);
+        const uint32_t held = static_cast<uint32_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - m.stampAt).count());
+        Put32(b, m.haveStamp ? m.theirStamp + held : 0);
+        Put32(b, std::min<uint32_t>(worst, 0xFFFF));
+        b.push_back(static_cast<uint8_t>(L.sessionDelay));
+        b.push_back(0);
+        b.push_back(static_cast<uint8_t>(L.name.size()));
+        b.insert(b.end(), L.name.begin(), L.name.end());
+        if (m.relay.sin_port) {
+            Send(m.relay, b);
+        }
+        if (m.direct) {
+            Send(m.heard, b);
+            continue;
+        }
+        Send(m.pub, b);
+        if (m.local.sin_addr.s_addr && !Same(m.local, m.pub)) {
+            Send(m.local, b);
+        }
+    }
+}
+
+void UploadSave()
+{
+    const auto now = Clock::now();
+    for (uint32_t i = 1; i < 4; ++i) {
+        Member& m = L.members[i];
+        if (!m.present || !m.reachable || m.acked >= L.saveTotal || now - m.lastSend < kResendEvery) {
+            continue;
+        }
+        m.lastSend = now;
+        for (uint32_t k = 0; k < kWindow; ++k) {
+            const uint32_t off = m.acked + k * kChunkSize;
+            if (off >= L.saveTotal) {
+                break;
+            }
+            std::vector<uint8_t> b;
+            Put32(b, kChunk);
+            Put32(b, L.code);
+            Put32(b, off);
+            Put32(b, L.saveTotal);
+            const uint32_t len = std::min(kChunkSize, L.saveTotal - off);
+            b.insert(b.end(), L.save.begin() + off, L.save.begin() + off + len);
+            Send(m.heard, b);
+        }
+    }
+}
+
+bool EveryoneHasSave()
+{
+    for (uint32_t i = 1; i < 4; ++i) {
+        const Member& m = L.members[i];
+        if (m.present && (!m.reachable || m.acked < L.saveTotal)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+void LobbyInit(const char* root)
+{
+    L.root = root;
+}
+
+void LobbyErrorRelaunch(bool showLater)
+{
+    for (const char* name : {"DREAMBOUND_NET_SLOT", "DREAMBOUND_NET_PEERS", "DREAMBOUND_NET_DELAY", "DREAMBOUND_NAND_ROOT"}) {
+        UnsetEnv(name);
+    }
+    UnsetEnv("DREAMBOUND_NET_ROOM");
+    UnsetEnv("DREAMBOUND_NET_NAMES");
+    if (showLater) {
+        SetEnv("DREAMBOUND_NET_ERROR", "1");
+    }
+    MenuLog("session lost, back to the title screen");
+    SpawnSelf();
+}
+
+bool LobbyTakeBootError()
+{
+    const char* e = std::getenv("DREAMBOUND_NET_ERROR");
+    if (!e || !*e) {
+        return false;
+    }
+    UnsetEnv("DREAMBOUND_NET_ERROR");
+    return true;
+}
+
+bool LobbyHost()
+{
+    if (!OpenSocket()) {
+        return false;
+    }
+    Reset();
+    if (!LoadSave()) {
+        MenuLog("no save to host with");
+        return false;
+    }
+    L.phase = LobbyPhase::Hosting;
+    L.lastMm = Clock::now();
+    SendHost();
+    return true;
+}
+
+bool LobbyBrowse()
+{
+    if (!OpenSocket()) {
+        return false;
+    }
+    Reset();
+    L.phase = LobbyPhase::Browsing;
+    L.lastMm = Clock::now();
+    L.lastList = {};
+    return true;
+}
+
+const std::vector<LobbyRoom>& LobbyRooms()
+{
+    return L.rooms;
+}
+
+void LobbyJoinCode(uint32_t code)
+{
+    if (L.phase != LobbyPhase::Browsing) {
+        return;
+    }
+    L.code = code;
+    L.phase = LobbyPhase::Searching;
+    L.lastList = {};
+    MenuLog("joining %s", CodeText(code).c_str());
+}
+
+std::string LobbyCodeText(uint32_t code)
+{
+    return CodeText(code);
+}
+
+void LobbyLeave()
+{
+    if (L.sock >= 0 && L.code && L.phase == LobbyPhase::InRoom) {
+        SendCode(kLeave);
+    }
+    Reset();
+}
+
+bool LobbyStart()
+{
+    if (L.phase != LobbyPhase::InRoom || L.slot != 0 || LobbyPlayers() < 2) {
+        return false;
+    }
+    if (!EveryoneHasSave()) {
+        MenuLog("not everyone has the save yet");
+        return false;
+    }
+    SendCode(kStart);
+    return true;
+}
+
+LobbyNote LobbyTakeNote()
+{
+    const LobbyNote n = L.note;
+    L.note = LobbyNote::None;
+    return n;
+}
+
+LobbyPhase LobbyCurrentPhase()
+{
+    return L.phase;
+}
+
+uint32_t LobbyPlayers()
+{
+    uint32_t n = 0;
+    for (const Member& m : L.members) {
+        n += m.present ? 1 : 0;
+    }
+    return n;
+}
+
+uint32_t LobbyReady()
+{
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < 4; ++i) {
+        const Member& m = L.members[i];
+        if (!m.present) {
+            continue;
+        }
+        if (i == L.slot) {
+            ++n;
+        } else if (m.reachable && (L.slot != 0 || i == 0 || m.acked >= L.saveTotal)) {
+            ++n;
+        }
+    }
+    return n;
+}
+
+bool LobbyIsHost()
+{
+    return L.slot == 0 && (L.phase == LobbyPhase::Hosting || L.phase == LobbyPhase::InRoom);
+}
+
+std::string LobbyCode()
+{
+    return L.code ? CodeText(L.code) : "";
+}
+
+void LobbyPoll()
+{
+    if (L.sock < 0 || L.phase == LobbyPhase::Idle) {
+        return;
+    }
+    Receive();
+    if (L.phase == LobbyPhase::Idle) {
+        return;
+    }
+    const auto now = Clock::now();
+    if (now - L.lastMm > kMmSilence) {
+        MenuLog("matchmaker went quiet");
+        const bool guest = L.phase == LobbyPhase::InRoom && L.slot != 0;
+        Reset();
+        L.note = guest ? LobbyNote::HostLeft : LobbyNote::Lost;
+        return;
+    }
+    if (L.phase == LobbyPhase::Browsing) {
+        if (now - L.lastList > std::chrono::milliseconds(1500)) {
+            L.lastList = now;
+            Send(L.mm, MmHeader(kList));
+        }
+        return;
+    }
+    if (L.phase == LobbyPhase::Searching) {
+        if (now - L.lastList > std::chrono::milliseconds(1000)) {
+            L.lastList = now;
+            SendJoin();
+        }
+        return;
+    }
+    if (L.phase != LobbyPhase::InRoom) {
+        return;
+    }
+    if (now - L.lastKeep > kKeepalive) {
+        L.lastKeep = now;
+        SendJoin();
+    }
+    for (uint32_t i = 0; i < 4; ++i) {
+        Member& m = L.members[i];
+        if (!m.present || i == L.slot || m.direct || m.relay.sin_port || now - m.joinedAt < kRelayAfter
+            || now - m.relayAsked < kRelayAskEvery) {
+            continue;
+        }
+        m.relayAsked = now;
+        auto b = MmHeader(kRelay);
+        Put32(b, L.code);
+        b.push_back(static_cast<uint8_t>(L.slot));
+        b.push_back(static_cast<uint8_t>(i));
+        Send(L.mm, b);
+    }
+    if (now - L.lastPunch > kPunchEvery) {
+        L.lastPunch = now;
+        Punch();
+    }
+    if (L.slot == 0) {
+        UploadSave();
+        // lock once the save is out, unlock if the room changes
+        const bool ready = LobbyPlayers() >= 2 && EveryoneHasSave() && EnoughPings();
+        if (!ready && L.sessionDelay && !L.started) {
+            L.sessionDelay = 0;
+        } else if (ready && !L.sessionDelay) {
+            const uint32_t rtt = WorstRtt();
+            L.sessionDelay = DelayFor(rtt);
+            MenuLog("worst ping %u ms, delay %u", rtt, L.sessionDelay);
+        }
+    }
+}
+
+bool EveryoneHasDelay()
+{
+    for (uint32_t i = 1; i < 4; ++i) {
+        const Member& m = L.members[i];
+        if (m.present && m.ackedDelay != L.sessionDelay) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool LobbyCanStart()
+{
+    return L.phase == LobbyPhase::InRoom && L.slot == 0 && !L.started && LobbyPlayers() >= 2 && EveryoneHasSave()
+        && L.sessionDelay && EveryoneHasDelay();
+}
+
+bool LobbyShouldRestart()
+{
+    return L.phase == LobbyPhase::InRoom && L.started && L.sessionDelay && (L.slot == 0 || L.saveDone);
+}
+
+std::vector<std::string> LobbyNames()
+{
+    std::vector<std::string> out;
+    for (uint32_t i = 0; i < 4; ++i) {
+        const Member& m = L.members[i];
+        if (!m.present) {
+            continue;
+        }
+        if (i == L.slot) {
+            out.push_back(L.name);
+        } else if (m.reachable && Clock::now() - m.lastHello > kHelloStale) {
+            continue;
+        } else {
+            out.push_back(m.name.empty() ? "Player " + std::to_string(i + 1) : m.name);
+        }
+    }
+    return out;
+}
+
+// window close: leave now, don't wait for timeouts
+void LobbyOnExit()
+{
+    if (L.sock < 0 || L.phase != LobbyPhase::InRoom || !L.code) {
+        return;
+    }
+    for (int i = 0; i < 3; ++i) {
+        Punch(kHelloBye);
+        SendCode(kLeave);
+    }
+}
+
+std::vector<int> LobbyPings()
+{
+    std::vector<int> out;
+    for (uint32_t i = 0; i < 4; ++i) {
+        const Member& m = L.members[i];
+        if (!m.present) {
+            continue;
+        }
+        if (i != L.slot && m.reachable && Clock::now() - m.lastHello > kHelloStale) {
+            continue;
+        }
+        const uint32_t n = std::min(m.samples, kRttKeep);
+        if (i == L.slot || !n) {
+            out.push_back(-1);
+            continue;
+        }
+        // median of recent pings
+        std::array<uint32_t, kRttKeep> v = m.rtt;
+        std::nth_element(v.begin(), v.begin() + n / 2, v.begin() + n);
+        out.push_back(static_cast<int>(v[n / 2]));
+    }
+    return out;
+}
+
+std::string JoinNames()
+{
+    std::string out;
+    for (const std::string& n : LobbyNames()) {
+        if (!out.empty()) {
+            out += '\t';
+        }
+        out += n;
+    }
+    return out;
+}

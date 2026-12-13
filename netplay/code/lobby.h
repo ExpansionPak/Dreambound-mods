@@ -1,0 +1,48 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+enum class LobbyPhase { Idle, Hosting, Browsing, Searching, InRoom };
+enum class LobbyNote { None, HostLeft, Lost, JoinFailed };
+
+struct LobbyRoom {
+    uint32_t code = 0;
+    uint32_t players = 0;
+    uint32_t cap = 0;
+};
+
+void LobbyInit(const char* root);
+bool LobbyHost();
+// list rooms until one is picked
+bool LobbyBrowse();
+const std::vector<LobbyRoom>& LobbyRooms();
+void LobbyJoinCode(uint32_t code);
+std::string LobbyCodeText(uint32_t code);
+void LobbyLeave();
+// window close
+void LobbyOnExit();
+bool LobbyStart();
+void LobbyPoll();
+LobbyNote LobbyTakeNote();
+LobbyPhase LobbyCurrentPhase();
+uint32_t LobbyPlayers();
+// players we can reach, with save
+uint32_t LobbyReady();
+bool LobbyIsHost();
+// present players in session order, player 1 first
+std::vector<std::string> LobbyNames();
+// same order, ms, -1 for you or unknown
+std::vector<int> LobbyPings();
+std::string LobbyCode();
+bool LobbyCanStart();
+// started and we have what we need
+bool LobbyShouldRestart();
+// does not return on success
+void LobbyRestart();
+// relaunch with own save, showLater: error window at the main menu
+void LobbyErrorRelaunch(bool showLater);
+void SpawnSelf();
+// once, after a LobbyErrorRelaunch boot
+bool LobbyTakeBootError();
