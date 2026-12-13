@@ -510,6 +510,37 @@ bool WriteSessionNand()
     return true;
 }
 
+// host only, real NAND to copy the session save back into
+constexpr const char* kSaveBackEnv = "DREAMBOUND_NET_SAVE_BACK";
+
+void SaveBack()
+{
+    const char* real = std::getenv(kSaveBackEnv);
+    const char* session = std::getenv("DREAMBOUND_NAND_ROOT");
+    if (!real || !*real || !session || !*session) {
+        return;
+    }
+    std::error_code ec;
+    const fs::path to = fs::path(real) / kSaveDir;
+    fs::create_directories(to, ec);
+    for (const char* name : {"savedata.dat", "banner.bin"}) {
+        const fs::path from = fs::path(session) / kSaveDir / name;
+        if (!fs::is_regular_file(from, ec) || fs::file_size(from, ec) == 0) {
+            continue;
+        }
+        const fs::path tmp = to / (std::string(name) + ".new");
+        fs::copy_file(from, tmp, fs::copy_options::overwrite_existing, ec);
+        if (!ec) {
+            fs::rename(tmp, to / name, ec);
+        }
+        if (ec) {
+            MenuLog("session save copy failed at %s", name);
+            return;
+        }
+    }
+    MenuLog("session save copied to the host save");
+}
+
 } // namespace
 
 // lockstep slots are the present members, packed
@@ -533,10 +564,15 @@ void LobbyRestart()
         ++n;
     }
     peers.pop_back();
-    // everyone on a copy of the host save, real saves untouched
+    // everyone on a copy of the host save, host gets it back at the end
     if (!WriteSessionNand()) {
         MenuLog("session save write failed");
         return;
+    }
+    if (L.slot == 0) {
+        SetEnv(kSaveBackEnv, fs::absolute(NandRoot()).string().c_str());
+    } else {
+        UnsetEnv(kSaveBackEnv);
     }
     const std::string nand = SessionNand().string();
     SetEnv("DREAMBOUND_NAND_ROOT", nand.c_str());
@@ -969,6 +1005,8 @@ void LobbyInit(const char* root)
 
 void LobbyErrorRelaunch(bool showLater)
 {
+    SaveBack();
+    UnsetEnv(kSaveBackEnv);
     for (const char* name : {"DREAMBOUND_NET_SLOT", "DREAMBOUND_NET_PEERS", "DREAMBOUND_NET_DELAY", "DREAMBOUND_NAND_ROOT"}) {
         UnsetEnv(name);
     }
@@ -1222,6 +1260,7 @@ std::vector<std::string> LobbyNames()
 // window close: leave now, don't wait for timeouts
 void LobbyOnExit()
 {
+    SaveBack();
     if (L.sock < 0 || L.phase != LobbyPhase::InRoom || !L.code) {
         return;
     }
