@@ -1,0 +1,9 @@
+id = "dreamkit"
+name = "Dreamkit"
+version = "0.1.0"
+description = "Modding API for Dreambound: heroes, actions, abilities, health, input, maps and warps for other mods."
+game = "SUKE01"
+
+[code]
+linux = "code/dreamkit.so"
+windows = "code/dreamkit.dll"

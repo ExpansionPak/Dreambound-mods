@@ -1,0 +1,10 @@
+id = "stage-warp"
+name = "Stage Warp"
+version = "0.2.0"
+description = "Warp to any room from F10 > Mods > Stage Warp. Needs Dreamkit."
+game = "SUKE01"
+keep = ["warp.txt"]
+
+[code]
+linux = "code/stage-warp.so"
+windows = "code/stage-warp.dll"

@@ -1,0 +1,10 @@
+id = "rich-presence"
+name = "Rich Presence"
+version = "0.1.0"
+description = "Discord rich presence with the current level and online players. Needs Dreamkit."
+game = "SUKE01"
+
+[code]
+linux = "code/rich-presence.so"
+windows = "code/rich-presence.dll"
+macos = "code/rich-presence.dylib"
