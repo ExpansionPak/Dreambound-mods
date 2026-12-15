@@ -59,6 +59,17 @@ constexpr uint32_t kPaneVisible = 0x801B9A54;     // (this, bool)
 constexpr uint32_t kPaneSetScale = 0x801B9988;    // (this, vec2)
 constexpr uint32_t kPaneSetText = 0x801B9B04;     // (this, wchar*)
 constexpr uint32_t kPanelAppear = 0x806689F4;     // (this, file)
+// scn::titlemenunew::FrameIcon, the corner disc, is a lyt::Layout
+constexpr uint32_t kFrameIconCt = 0x80664DCC;
+constexpr uint32_t kFrameIconHideAll = 0x80664B74; // (layout)
+constexpr uint32_t kFrameIconMode = 0x80665034;
+// file, mode, sound, theater, option
+constexpr uint32_t kFrameIconPicks[] = {0x80664FE4, 0x80665034, 0x806651E4, 0x80665234, 0x80665288};
+constexpr uint32_t kSpinFrames = 14;
+constexpr float kSpinTurns = 1.0f;
+// nw4r::lyt::Pane rotate z, pane at accessor + 16
+constexpr uint32_t kPaneRotZ = 64;
+constexpr uint32_t kPaneSetAlpha = 0x801B9A98; // (this, u8)
 constexpr uint32_t kPanelDisappear = 0x80668A88;
 constexpr uint32_t kFrameUpSetText = 0x806675C8;
 constexpr uint32_t kFramesBack = 0x806662B4;
@@ -151,6 +162,10 @@ struct Scratch {
     uint32_t wName[kRoomPills] = {};
     uint32_t wPing[kRoomPills] = {};
     uint32_t sTopN = 0;
+    uint32_t sTransN = 0;
+    uint32_t sModeN = 0;
+    uint32_t sModeIcon = 0;
+    uint32_t sDisc = 0; // "OnlineDisc"
 };
 Scratch s;
 
@@ -175,6 +190,16 @@ struct Page {
     uint32_t sel = 0;
 };
 Page g_page;
+
+// online disc: OnlineDisc layout under the FrameIcon's TransN, swapped in at the edge of the game's own flip
+struct Disc {
+    uint32_t layout = 0;
+    bool shown = false;
+    bool spinning = false;
+    uint32_t frame = 0;
+};
+Disc g_disc;
+uint32_t g_frameIcon = 0;
 bool g_cancel = false;
 uint32_t g_pageScene = 0;
 // host restart prompt, or a lost connection
@@ -315,6 +340,10 @@ bool EnsureScratch(WcCpu* cpu)
     str(s.sIcon[2], "OnlineKirby3");
     str(s.sIcon[3], "OnlineKirby4");
     str(s.sTopN, "TopN");
+    str(s.sTransN, "TransN");
+    str(s.sModeN, "ModeN");
+    str(s.sModeIcon, "ModeSelectIcon");
+    str(s.sDisc, "OnlineDisc");
     s.wStatus = at;
     at += 64;
     for (uint32_t& w : s.wRoom) {
@@ -469,6 +498,121 @@ void BuildPage(WcCpu* cpu, uint32_t alloc, uint32_t parent, uint32_t syncer)
     }
 }
 
+void BuildDisc(WcCpu* cpu, uint32_t alloc)
+{
+    if (!g_frameIcon) {
+        return;
+    }
+    const uint32_t layout = Call(cpu, kNewAlloc, {kLayoutSize, alloc});
+    if (!layout) {
+        return;
+    }
+    Call(cpu, kLayoutContextCt, {s.ctx, s.sArchive, s.sDisc, alloc});
+    Call(cpu, kLayoutCt, {layout, s.ctx});
+    Call(cpu, kLayoutPane, {s.pane, g_frameIcon, s.sTransN});
+    Call(cpu, kLayoutSetParent, {layout, s.pane});
+    Drop(cpu, s.pane);
+    MovePane(cpu, layout, s.sTopN, 0.0f, 0.0f);
+    Call(cpu, kFrameIconHideAll, {layout});
+    SetPaneVisible(cpu, layout, s.sModeN, true);
+    SetRootVisible(cpu, layout, false);
+    g_disc = Disc{};
+    g_disc.layout = layout;
+}
+
+void FreeDisc(WcCpu* cpu)
+{
+    if (g_disc.layout) {
+        Call(cpu, kLayoutDt, {g_disc.layout, 0xFFFFFFFFu});
+        FreeWithAllocator(cpu, g_disc.layout);
+    }
+    g_disc = Disc{};
+}
+
+void SetRotZ(WcCpu* cpu, uint32_t layout, uint32_t name, float deg)
+{
+    Call(cpu, kLayoutPane, {s.pane, layout, name});
+    uint32_t pane = 0;
+    if (g_api->read32(s.pane + 16, &pane) && pane) {
+        PutF32(pane + kPaneRotZ, deg);
+    }
+    Drop(cpu, s.pane);
+}
+
+void SetAlpha(WcCpu* cpu, uint32_t layout, uint32_t name, float a)
+{
+    Call(cpu, kLayoutPane, {s.pane, layout, name});
+    Call(cpu, kPaneSetAlpha, {s.pane, static_cast<uint32_t>(a * 255.0f + 0.5f)});
+    Drop(cpu, s.pane);
+}
+
+// both faces turn together, ours drawn over the stock one
+void PoseDisc(WcCpu* cpu, float deg, float ours)
+{
+    SetRotZ(cpu, g_frameIcon, s.sModeN, deg);
+    SetRotZ(cpu, g_disc.layout, s.sTopN, deg);
+    SetAlpha(cpu, g_frameIcon, s.sModeIcon, 1.0f - ours);
+    SetAlpha(cpu, g_disc.layout, s.sModeIcon, ours);
+}
+
+// eased turns, faces crossfade through the middle
+void DiscTick(WcCpu* cpu)
+{
+    if (!g_disc.layout || !g_frameIcon) {
+        return;
+    }
+    Call(cpu, kLayoutUpdate, {g_disc.layout});
+    const bool want = g_page.open;
+    if (!g_disc.spinning) {
+        if (want == g_disc.shown) {
+            return;
+        }
+        g_disc.spinning = true;
+        g_disc.frame = 0;
+        Call(cpu, kFrameIconMode, {g_frameIcon});
+        SetRootVisible(cpu, g_disc.layout, true);
+    }
+    ++g_disc.frame;
+    const float x = static_cast<float>(g_disc.frame) / static_cast<float>(kSpinFrames);
+    const float turn = x < 0.5f ? 2.0f * x * x : 1.0f - 2.0f * (1.0f - x) * (1.0f - x);
+    float fade = (turn - 0.35f) / 0.3f;
+    fade = fade < 0.0f ? 0.0f : fade > 1.0f ? 1.0f : fade;
+    const bool toOurs = !g_disc.shown;
+    // clockwise in, back the other way out
+    const float deg = 360.0f * kSpinTurns * turn;
+    PoseDisc(cpu, toOurs ? -deg : deg, toOurs ? fade : 1.0f - fade);
+    if (g_disc.frame < kSpinFrames) {
+        return;
+    }
+    g_disc.spinning = false;
+    g_disc.shown = toOurs;
+    PoseDisc(cpu, 0.0f, toOurs ? 1.0f : 0.0f);
+    if (toOurs) {
+        Call(cpu, kFrameIconHideAll, {g_frameIcon});
+        SetAlpha(cpu, g_frameIcon, s.sModeIcon, 1.0f);
+    } else {
+        SetRootVisible(cpu, g_disc.layout, false);
+    }
+}
+
+int OnFrameIconCt(WcCpu*, const WcHookCall* call, void*)
+{
+    g_frameIcon = call->args[0];
+    return 1;
+}
+
+// game picked an icon itself, ours steps aside
+int OnFrameIconPick(WcCpu* cpu, const WcHookCall* call, void*)
+{
+    if (call->args[0] == g_frameIcon && g_disc.layout && (g_disc.shown || g_disc.spinning)) {
+        PoseDisc(cpu, 0.0f, 0.0f);
+        SetRootVisible(cpu, g_disc.layout, false);
+        g_disc.shown = false;
+        g_disc.spinning = false;
+    }
+    return 1;
+}
+
 // panel built: lay out the bottom row, add ours
 int OnPanelBuilt(WcCpu* cpu, const WcHookCall* call, void*)
 {
@@ -503,6 +647,7 @@ int OnPanelBuilt(WcCpu* cpu, const WcHookCall* call, void*)
     g_alloc = alloc;
     g_page = Page{};
     BuildPage(cpu, alloc, call->args[2], syncer);
+    BuildDisc(cpu, alloc);
     if (LobbyTakeBootError()) {
         g_bootError = true;
     }
@@ -538,6 +683,7 @@ int OnPanelGone(WcCpu* cpu, const WcHookCall*, void*)
         FreeWithAllocator(cpu, g_page.layout);
     }
     g_page = Page{};
+    FreeDisc(cpu);
     MenuLog("online button freed");
     if (s.base) {
         Call(cpu, kDelete, {s.base});
@@ -710,6 +856,7 @@ void LobbyTick(WcCpu* cpu)
 int OnPanelUpdate(WcCpu* cpu, const WcHookCall*, void*)
 {
     LobbyTick(cpu);
+    DiscTick(cpu);
     if (g_online) {
         Call(cpu, kOptionUpdate, {g_online});
     }
@@ -1254,4 +1401,8 @@ void MenuInstall()
     g_api->hook_add(kSceneUnfocusMode, WC_HOOK_PRE, SkipWhileCancel, nullptr, 0);
     g_api->hook_add(kWiiButtonHide, WC_HOOK_PRE, SkipWhileCancel, nullptr, 0);
     g_api->hook_add(kFileSelectBgm, WC_HOOK_PRE, SkipWhileCancel, nullptr, 0);
+    g_api->hook_add(kFrameIconCt, WC_HOOK_PRE, OnFrameIconCt, nullptr, 0);
+    for (uint32_t pick : kFrameIconPicks) {
+        g_api->hook_add(pick, WC_HOOK_PRE, OnFrameIconPick, nullptr, 0);
+    }
 }
