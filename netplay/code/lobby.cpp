@@ -88,7 +88,7 @@ constexpr auto kPunchEvery = std::chrono::milliseconds(200);
 constexpr uint32_t kMinSamples = 5;
 constexpr uint32_t kRttKeep = 16;
 constexpr double kFrameMs = 1000.0 / 60.0;
-constexpr double kJitterMs = 10.0;
+constexpr double kJitterMs = 20.0;
 constexpr uint32_t kMaxDelay = 8;
 constexpr size_t kNameMax = 20;
 // hello flags
