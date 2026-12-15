@@ -421,6 +421,8 @@ struct Op {
 struct Job {
     std::string archive;
     std::vector<Op> ops;
+    // whole loose file, ops[0] = delta blob
+    bool file = false;
 };
 
 std::string StampOf(const Bytes& manifest, const fs::path& disc, const std::vector<Job>& jobs)
@@ -459,6 +461,14 @@ void PatchFiles(const char* root)
         if (op.kind == "archive") {
             jobs.push_back({});
             w >> jobs.back().archive;
+            continue;
+        }
+        // file <path> <blob> <hash>
+        if (op.kind == "file") {
+            jobs.push_back({});
+            jobs.back().file = true;
+            w >> jobs.back().archive >> op.a >> op.hash;
+            jobs.back().ops.push_back(op);
             continue;
         }
         if (jobs.empty() || op.kind.empty()) {
@@ -505,6 +515,24 @@ void PatchFiles(const char* root)
         const fs::path target = out / fs::u8path(j.archive);
         std::error_code ec;
         fs::remove(target, ec);
+        if (j.file) {
+            const auto raw = ReadFile(*disc / fs::u8path(j.archive));
+            const auto blob = ReadFile(mod / "patch" / j.ops[0].a);
+            std::optional<Bytes> data;
+            if (raw && blob) {
+                data = ApplyDelta(*raw, *blob);
+            }
+            char want[17];
+            std::snprintf(want, sizeof(want), "%016llx", data ? static_cast<unsigned long long>(Fnv(*data)) : 0ull);
+            if (!data || j.ops[0].hash != want) {
+                MenuLog("patch: %s doesn't match this disc", j.archive.c_str());
+                continue;
+            }
+            if (WriteFile(target, *data)) {
+                ++done;
+            }
+            continue;
+        }
         const Node* base = load(j.archive);
         if (!base) {
             MenuLog("patch: can't read %s from the disc", j.archive.c_str());
