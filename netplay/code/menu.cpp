@@ -1,15 +1,19 @@
 // online button + online page on the main menu
 // button: 4th scn::titlemenunew::Option, layout "Online", hung off unused GourmetN
-// borrows cursor item 16 (delete file) while focused
-// page: 2nd ModeSelectBase on the same parent, pills on items 15/14
+// borrows cursor item 16 (delete file) while focused, game cursor hidden, own outline
+// page: layouts OnlineMenu / OnlineCode / OnlineRoom on the same parent, shown and moved from here
+// the game keeps 18 text panes a layout, more and it writes past its list
+// art by cast, layouts and textures from patch/ and textures/
 
 #include "lobby.h"
 #include "wc_mod_api.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#include <map>
 #include <string>
 
 extern const WcModApi* g_api;
@@ -38,7 +42,6 @@ constexpr uint32_t kOptionCursorParent = 0x8066A764; // (out, this)
 constexpr uint32_t kCursorSetPos = 0x80661BE4;       // (this, item, pane)
 constexpr uint32_t kCursorFocus = 0x80661D3C;
 constexpr uint32_t kCursorSelectItem = 0x80661D48;
-constexpr uint32_t kCursorSetShape = 0x80662168; // (this, item)
 constexpr uint32_t kCursorMove = 0x80661F04;
 constexpr uint32_t kSceneFocusMode = 0x8066C0CC;
 constexpr uint32_t kSceneUnfocusMode = 0x8066C0D4;
@@ -92,26 +95,30 @@ constexpr uint32_t kStrConfirmText = 0x807D40A0;
 constexpr uint32_t kOptionSize = 1088;
 constexpr uint32_t kLayoutSize = 400;
 constexpr uint32_t kFrameUpInScene = 940 + 400;
-constexpr uint32_t kModeSound = 6;
-constexpr uint32_t kModeTheater = 7;
-constexpr uint32_t kItemSound = 14;
-constexpr uint32_t kItemTheater = 15;
-constexpr uint32_t kModeRooms = 5;
-constexpr uint32_t kModeHelp = 9;
-constexpr uint32_t kItemRooms = 13;
-constexpr uint32_t kItemHelp = 17;
-constexpr uint32_t kRoomPills = 4;
-// borrowed cursor items, each with the mode to hand back to
-constexpr uint32_t kRoomItems[kRoomPills] = {kItemTheater, kItemSound, kItemRooms, kItemHelp};
-constexpr uint32_t kRoomModes[kRoomPills] = {kModeTheater, kModeSound, kModeRooms, kModeHelp};
 constexpr uint32_t kKindOption = 2;
-// room view
-constexpr float kIconX = -180.0f;
-constexpr float kIconScale = 0.8f;
-constexpr float kRowTop = 118.0f;
-constexpr float kRowStep = 58.0f;
-constexpr float kRowScale = 1.0f;
-constexpr float kBottomY = -128.0f;
+constexpr uint32_t kRows = 4;
+constexpr int kInFrames = 9;
+// main menu is gone by then
+constexpr int kOpenWait = 8;
+constexpr uint32_t kOutFrames = 6;
+// letter keys in OnlineMenu
+constexpr float kKeyX = -228.75f;
+constexpr float kKeyStep = 82.0f;
+constexpr float kKeyY = -36.5f;
+// letter spacing and room of the name panes, in font units
+constexpr float kNameSpacing = -3.7f;
+constexpr float kNameMax = 372.0f;
+// matchmaker's code letters
+constexpr char kCodeChars[] = "BCDFGHJKLMNPQRSTVWXZ";
+constexpr uint32_t kCodeCount = sizeof(kCodeChars) - 1;
+// CommonEB advance, from space to ~
+constexpr uint8_t kGlyphWidth[95] = {
+    11, 16, 19, 24, 24, 33, 28, 13, 16, 17, 17, 22, 12, 17, 12, 18, 32, 32, 32,
+    32, 32, 32, 32, 32, 32, 32, 12, 12, 21, 22, 21, 24, 32, 30, 27, 28, 29, 25,
+    24, 28, 27, 12, 23, 26, 23, 32, 28, 29, 27, 30, 29, 25, 24, 28, 26, 32, 26,
+    28, 26, 15, 18, 15, 21, 22, 15, 24, 23, 22, 24, 24, 19, 24, 22, 14, 16, 23,
+    13, 30, 22, 24, 23, 24, 19, 22, 17, 23, 23, 28, 23, 24, 22, 16, 10, 17, 20,
+};
 constexpr uint32_t kModeOption = 8;
 constexpr uint32_t kItemOption = 16;
 constexpr uint32_t kCursorInScene = 6288;
@@ -136,60 +143,61 @@ struct Scratch {
     uint32_t sSound = 0;
     uint32_t sOption = 0;
     uint32_t sOnline = 0;
-    uint32_t sOnlinePage = 0; // page pills, fitted text
-    uint32_t sOnlineWide = 0; // player rows, 3-slice
+    uint32_t sPages[3] = {};
+    uint32_t sOnlineLine = 0;
     uint32_t sArchive = 0; // "titlemenunew/Main"
     uint32_t sModeBase = 0;
     uint32_t sOpen = 0;
     uint32_t sClose = 0;
-    uint32_t sTitleN = 0;  // "OptionTitleN"
-    uint32_t sShadowN = 0; // "Titlehadow04"
     uint32_t sMainTitle = 0; // "ModeSelectTitle"
     uint32_t wOnline = 0;
-    uint32_t wHost = 0;
-    uint32_t wJoin = 0;
-    uint32_t wStart = 0;
-    uint32_t wWaiting = 0;
-    uint32_t wSearching = 0;
-    uint32_t wJoined = 0;
     uint32_t wStatus = 0; // 32 wchars
     uint32_t wRestart = 0;
     uint32_t wError = 0;
-    uint32_t sRoomPane[kRoomPills] = {};
-    uint32_t wRoom[kRoomPills] = {}; // 32 wchars each
-    uint32_t sIcon[kRoomPills] = {}; // "OnlineKirbyN"
-    uint32_t sNamePane[kRoomPills] = {};
-    uint32_t wName[kRoomPills] = {};
-    uint32_t wPing[kRoomPills] = {};
+    uint32_t wVersion = 0;
     uint32_t sTopN = 0;
     uint32_t sTransN = 0;
     uint32_t sModeN = 0;
     uint32_t sModeIcon = 0;
     uint32_t sDisc = 0; // "OnlineDisc"
+    uint32_t name = 0;  // pane name
+    uint32_t wText = 0; // 64 wchars
 };
 Scratch s;
 
+enum class View { Menu, List, Code, Room };
+
 struct Page {
-    uint32_t layout = 0;
-    uint32_t host = 0;
-    uint32_t join = 0;
-    uint32_t rooms[kRoomPills] = {};
-    std::string roomText[kRoomPills];
-    bool roomShown[kRoomPills] = {};
-    // player rows: wide pill, kirby icon in player color
-    uint32_t names[kRoomPills] = {};
-    uint32_t icons[kRoomPills] = {};
-    std::string nameText[kRoomPills];
-    std::string pingText[kRoomPills];
-    bool nameShown[kRoomPills] = {};
+    // menu + lists, code entry, room
+    uint32_t layouts[3] = {};
+    // 2nd ModeSelectBase, only for its blue circle
+    uint32_t base = 0;
+    bool ready = false;
     bool open = false;
-    bool browse = false;
-    // in a room: player rows, one pill at the bottom
-    bool room = false;
-    // index into the current pills
+    View view = View::Menu;
     uint32_t sel = 0;
+    // right hand buttons of the list
+    bool side = false;
+    // first room shown
+    uint32_t top = 0;
+    uint32_t code[4] = {};
+    bool badCode = false;
+    // button with the outline, its clock, press countdown
+    std::string cursor;
+    uint32_t pulse = 0;
+    uint32_t press = 0;
+    // below 0: waits
+    int in = 0;
+    uint32_t out = 0;
+    int blink = 0;
+    // what the panes hold now
+    std::map<std::string, bool> shown;
+    std::map<std::string, std::string> text;
 };
 Page g_page;
+// OnlineLine, outline of the main menu button
+uint32_t g_line = 0;
+uint32_t g_linePulse = 0;
 
 // online disc: OnlineDisc layout under the FrameIcon's TransN, swapped in at the edge of the game's own flip
 struct Disc {
@@ -202,23 +210,18 @@ Disc g_disc;
 uint32_t g_frameIcon = 0;
 bool g_cancel = false;
 uint32_t g_pageScene = 0;
-// host restart prompt, or a lost connection
-enum class Popup { None, HostStart, Error };
+// host restart prompt, a lost connection, or a room on another version
+enum class Popup { None, HostStart, Error, Version };
 Popup g_popup = Popup::None;
 uint32_t g_popupScene = 0;
 // back from a dropped session, show once the main menu is up
 bool g_bootError = false;
 bool g_menuUp = false;
 std::string g_status;
-// host pill: waiting until start is possible
-int g_hostLabel = -1;
-
 uint32_t g_panel = 0;
 uint32_t g_online = 0;
 uint32_t g_alloc = 0;
 bool g_building = false;
-// layout swapped in for Option while building
-uint32_t g_buildLayout = 0;
 bool g_focused = false;
 bool g_self = false;
 // scene state to put back after a pick
@@ -308,37 +311,19 @@ bool EnsureScratch(WcCpu* cpu)
     str(s.sSound, "SoundN");
     str(s.sOption, "OptionN");
     str(s.sOnline, "Online");
-    str(s.sOnlinePage, "OnlinePage");
-    str(s.sOnlineWide, "OnlineWide");
+    str(s.sPages[0], "OnlineMenu");
+    str(s.sPages[1], "OnlineCode");
+    str(s.sPages[2], "OnlineRoom");
+    str(s.sOnlineLine, "OnlineLine");
     str(s.sArchive, "titlemenunew/Main");
     str(s.sModeBase, "ModeSelectBase");
     str(s.sOpen, "Open");
     str(s.sClose, "Close");
-    str(s.sTitleN, "OptionTitleN");
-    str(s.sShadowN, "Titlehadow04");
     str(s.sMainTitle, "ModeSelectTitle");
     wide(s.wOnline, "Online");
-    wide(s.wHost, "Host Game");
-    wide(s.wJoin, "Join Game");
-    wide(s.wStart, "Start Game");
-    wide(s.wWaiting, "Waiting");
-    wide(s.wSearching, "Joining");
-    wide(s.wJoined, "Joined");
     wide(s.wRestart, "The game must be restarted\nto start Online mode.");
     wide(s.wError, "A communication error\nhas occurred.");
-    str(s.sRoomPane[0], "OptionN");
-    str(s.sRoomPane[1], "GourmetN");
-    // bungy/gun are moved by the open anim
-    str(s.sRoomPane[2], "NormalN");
-    str(s.sRoomPane[3], "ExtraN");
-    str(s.sNamePane[0], "NormalOnlyN");
-    str(s.sNamePane[1], "KakutouN0");
-    str(s.sNamePane[2], "KakutouN1");
-    str(s.sNamePane[3], "ShinKakutouN");
-    str(s.sIcon[0], "OnlineKirby1");
-    str(s.sIcon[1], "OnlineKirby2");
-    str(s.sIcon[2], "OnlineKirby3");
-    str(s.sIcon[3], "OnlineKirby4");
+    wide(s.wVersion, "This room uses a different\nversion of Netplay.");
     str(s.sTopN, "TopN");
     str(s.sTransN, "TransN");
     str(s.sModeN, "ModeN");
@@ -346,18 +331,10 @@ bool EnsureScratch(WcCpu* cpu)
     str(s.sDisc, "OnlineDisc");
     s.wStatus = at;
     at += 64;
-    for (uint32_t& w : s.wRoom) {
-        w = at;
-        at += 64;
-    }
-    for (uint32_t& w : s.wName) {
-        w = at;
-        at += 64;
-    }
-    for (uint32_t& w : s.wPing) {
-        w = at;
-        at += 32;
-    }
+    s.name = at;
+    at += 32;
+    s.wText = at;
+    at += 128;
     return true;
 }
 
@@ -368,53 +345,6 @@ void MovePane(WcCpu* cpu, uint32_t panel, uint32_t name, float x, float y)
     PutF32(s.vec + 4, y);
     PutF32(s.vec + 8, 0.0f);
     Call(cpu, kPaneSetTrans, {s.pane, s.vec});
-    Drop(cpu, s.pane);
-}
-
-void MovePaneScaled(WcCpu* cpu, uint32_t layout, uint32_t name, float x, float y, float scale)
-{
-    Call(cpu, kLayoutPane, {s.pane, layout, name});
-    PutF32(s.vec, x);
-    PutF32(s.vec + 4, y);
-    PutF32(s.vec + 8, 0.0f);
-    Call(cpu, kPaneSetTrans, {s.pane, s.vec});
-    PutF32(s.vec, scale);
-    PutF32(s.vec + 4, scale);
-    Call(cpu, kPaneSetScale, {s.pane, s.vec});
-    Drop(cpu, s.pane);
-}
-
-// pink star pill under a pane of layout
-uint32_t MakePill(WcCpu* cpu, uint32_t alloc, uint32_t syncer, uint32_t layout, uint32_t paneName, uint32_t look)
-{
-    const uint32_t obj = Call(cpu, kNewAlloc, {kOptionSize, alloc});
-    if (!obj) {
-        return 0;
-    }
-    Call(cpu, kLayoutPane, {s.pane, layout, paneName});
-    g_building = true;
-    g_buildLayout = look;
-    Call(cpu, kOptionCt, {obj, alloc, s.pane, kKindOption, syncer});
-    g_buildLayout = 0;
-    g_building = false;
-    Drop(cpu, s.pane);
-    return obj;
-}
-
-void SetPillText(WcCpu* cpu, uint32_t pill, uint32_t wtext)
-{
-    for (uint32_t name : {s.sTitleN, s.sShadowN}) {
-        Call(cpu, kLayoutPane, {s.pane, pill + 404, name});
-        Call(cpu, kPaneSetText, {s.pane, wtext});
-        Drop(cpu, s.pane);
-    }
-}
-
-// one text pane of a pill
-void SetPillPane(WcCpu* cpu, uint32_t pill, uint32_t name, uint32_t wtext)
-{
-    Call(cpu, kLayoutPane, {s.pane, pill + 404, name});
-    Call(cpu, kPaneSetText, {s.pane, wtext});
     Drop(cpu, s.pane);
 }
 
@@ -454,47 +384,136 @@ void SetPaneVisible(WcCpu* cpu, uint32_t layout, uint32_t name, bool visible)
     Drop(cpu, s.pane);
 }
 
-void BuildPage(WcCpu* cpu, uint32_t alloc, uint32_t parent, uint32_t syncer)
+// a named pane of layout, held in s.pane until Drop
+void Pane(WcCpu* cpu, uint32_t layout, const std::string& name)
 {
-    const uint32_t layout = Call(cpu, kNewAlloc, {kLayoutSize, alloc});
-    if (!layout) {
+    PutString(s.name, name.c_str());
+    Call(cpu, kLayoutPane, {s.pane, layout, s.name});
+}
+
+// page layout a pane lives in
+uint32_t LayoutOf(const std::string& pane)
+{
+    auto starts = [&](const char* p) { return pane.rfind(p, 0) == 0; };
+    if (starts("Key") || starts("Code") || starts("Arrow") || starts("CJoin")) {
+        return g_page.layouts[1];
+    }
+    return g_page.layouts[starts("Seat") || starts("RoomN") || starts("Act") ? 2 : 0];
+}
+
+void SetPaneScale(WcCpu* cpu, uint32_t layout, const std::string& name, float x, float y)
+{
+    Pane(cpu, layout, name);
+    PutF32(s.vec, x);
+    PutF32(s.vec + 4, y);
+    Call(cpu, kPaneSetScale, {s.pane, s.vec});
+    Drop(cpu, s.pane);
+}
+
+void SetPaneAlpha(WcCpu* cpu, uint32_t layout, const std::string& name, float a)
+{
+    a = a < 0.0f ? 0.0f : a > 1.0f ? 1.0f : a;
+    Pane(cpu, layout, name);
+    Call(cpu, kPaneSetAlpha, {s.pane, static_cast<uint32_t>(a * 255.0f + 0.5f)});
+    Drop(cpu, s.pane);
+}
+
+// page panes, only touched on change
+void Show(WcCpu* cpu, const std::string& name, bool visible)
+{
+    const auto it = g_page.shown.find(name);
+    if (it != g_page.shown.end() && it->second == visible) {
         return;
     }
-    Call(cpu, kLayoutContextCt, {s.ctx, s.sArchive, s.sModeBase, alloc});
-    Call(cpu, kLayoutCt, {layout, s.ctx});
-    Call(cpu, kLayoutSetParent, {layout, parent});
-    SetRootVisible(cpu, layout, false);
-    g_page.layout = layout;
-    MovePaneScaled(cpu, layout, s.sTheater, -150.0f, 30.0f, 1.35f);
-    MovePaneScaled(cpu, layout, s.sSound, 150.0f, 30.0f, 1.35f);
-    g_page.host = MakePill(cpu, alloc, syncer, layout, s.sTheater, s.sOnlinePage);
-    g_page.join = MakePill(cpu, alloc, syncer, layout, s.sSound, s.sOnlinePage);
-    if (g_page.host) {
-        SetPillText(cpu, g_page.host, s.wHost);
+    g_page.shown[name] = visible;
+    Pane(cpu, LayoutOf(name), name);
+    Call(cpu, kPaneVisible, {s.pane, visible ? 1u : 0u});
+    Drop(cpu, s.pane);
+}
+
+// text size of a CommonEB string at scale 1
+float TextWidth(const std::string& text)
+{
+    float w = 0.0f;
+    for (const unsigned char c : text) {
+        w += (c >= 32 && c < 127 ? static_cast<float>(kGlyphWidth[c - 32]) : 29.0f) + kNameSpacing;
     }
-    if (g_page.join) {
-        SetPillText(cpu, g_page.join, s.wJoin);
+    return w;
+}
+
+// maxWidth: squeeze to fit, already in font units
+void Text(WcCpu* cpu, const std::string& name, const std::string& text, float maxWidth = 0.0f)
+{
+    const auto it = g_page.text.find(name);
+    if (it != g_page.text.end() && it->second == text) {
+        return;
     }
-    for (uint32_t i = 0; i < kRoomPills; ++i) {
-        MovePaneScaled(cpu, layout, s.sRoomPane[i], 0.0f, 95.0f - 62.0f * static_cast<float>(i), 1.2f);
-        g_page.rooms[i] = MakePill(cpu, alloc, syncer, layout, s.sRoomPane[i], s.sOnlinePage);
-        SetPaneVisible(cpu, layout, s.sRoomPane[i], false);
-        MovePaneScaled(cpu, layout, s.sNamePane[i], 0.0f, kRowTop - kRowStep * static_cast<float>(i), kRowScale);
-        g_page.names[i] = MakePill(cpu, alloc, syncer, layout, s.sNamePane[i], s.sOnlineWide);
-        SetPaneVisible(cpu, layout, s.sNamePane[i], false);
-        // icon left of the row pill
-        const uint32_t icon = Call(cpu, kNewAlloc, {kLayoutSize, alloc});
-        if (!icon) {
+    g_page.text[name] = text;
+    PutWide(s.wText, text.substr(0, 60).c_str());
+    Pane(cpu, LayoutOf(name), name);
+    Call(cpu, kPaneSetText, {s.pane, s.wText});
+    Drop(cpu, s.pane);
+    if (maxWidth > 0.0f) {
+        const float w = TextWidth(text);
+        SetPaneScale(cpu, LayoutOf(name), name, w > maxWidth ? maxWidth / w : 1.0f, 1.0f);
+    }
+}
+
+uint32_t MakeLayout(WcCpu* cpu, uint32_t alloc, uint32_t name)
+{
+    const uint32_t layout = Call(cpu, kNewAlloc, {kLayoutSize, alloc});
+    if (layout) {
+        Call(cpu, kLayoutContextCt, {s.ctx, s.sArchive, name, alloc});
+        Call(cpu, kLayoutCt, {layout, s.ctx});
+    }
+    return layout;
+}
+
+void FreeLayout(WcCpu* cpu, uint32_t layout)
+{
+    if (layout) {
+        Call(cpu, kLayoutDt, {layout, 0xFFFFFFFFu});
+        FreeWithAllocator(cpu, layout);
+    }
+}
+
+void SetPageVisible(WcCpu* cpu, bool visible)
+{
+    for (const uint32_t layout : g_page.layouts) {
+        SetRootVisible(cpu, layout, visible);
+    }
+}
+
+void SetPageAlpha(WcCpu* cpu, float a)
+{
+    for (const uint32_t layout : g_page.layouts) {
+        SetPaneAlpha(cpu, layout, "TopN", a);
+    }
+}
+
+void BuildPage(WcCpu* cpu, uint32_t alloc, uint32_t parent)
+{
+    g_page.base = MakeLayout(cpu, alloc, s.sModeBase);
+    if (g_page.base) {
+        Call(cpu, kLayoutSetParent, {g_page.base, parent});
+        SetRootVisible(cpu, g_page.base, false);
+    }
+    g_page.ready = true;
+    for (int i = 0; i < 3; ++i) {
+        g_page.layouts[i] = MakeLayout(cpu, alloc, s.sPages[i]);
+        if (!g_page.layouts[i]) {
+            g_page.ready = false;
             continue;
         }
-        Call(cpu, kLayoutContextCt, {s.ctx, s.sArchive, s.sIcon[i], alloc});
-        Call(cpu, kLayoutCt, {icon, s.ctx});
-        Call(cpu, kLayoutPane, {s.pane, layout, s.sNamePane[i]});
-        Call(cpu, kLayoutSetParent, {icon, s.pane});
+        Call(cpu, kLayoutSetParent, {g_page.layouts[i], parent});
+        SetRootVisible(cpu, g_page.layouts[i], false);
+    }
+    // outline of the main menu button, scales with it
+    g_line = MakeLayout(cpu, alloc, s.sOnlineLine);
+    if (g_line) {
+        Pane(cpu, g_online + 404, "ScaleN");
+        Call(cpu, kLayoutSetParent, {g_line, s.pane});
         Drop(cpu, s.pane);
-        MovePaneScaled(cpu, icon, s.sTopN, kIconX, 0.0f, kIconScale);
-        SetRootVisible(cpu, icon, false);
-        g_page.icons[i] = icon;
     }
 }
 
@@ -632,7 +651,7 @@ int OnPanelBuilt(WcCpu* cpu, const WcHookCall* call, void*)
     MovePane(cpu, panel, s.sTheater, -235.0f, -132.0f);
     MovePane(cpu, panel, s.sSound, -80.0f, -143.0f);
     MovePane(cpu, panel, s.sOption, 85.0f, -127.0f);
-    MovePane(cpu, panel, s.sGourmet, 258.0f, -127.0f);
+    MovePane(cpu, panel, s.sGourmet, 250.0f, -132.0f);
 
     const uint32_t obj = Call(cpu, kNewAlloc, {kOptionSize, alloc});
     if (!obj) {
@@ -646,12 +665,12 @@ int OnPanelBuilt(WcCpu* cpu, const WcHookCall* call, void*)
     g_online = obj;
     g_alloc = alloc;
     g_page = Page{};
-    BuildPage(cpu, alloc, call->args[2], syncer);
+    BuildPage(cpu, alloc, call->args[2]);
     BuildDisc(cpu, alloc);
     if (LobbyTakeBootError()) {
         g_bootError = true;
     }
-    MenuLog("online button at %08x, page %08x", obj, g_page.layout);
+    MenuLog("online button at %08x, page %s", obj, g_page.ready ? "ok" : "missing");
     return 1;
 }
 
@@ -663,25 +682,13 @@ int OnPanelGone(WcCpu* cpu, const WcHookCall*, void*)
     g_popup = Popup::None;
     g_popupScene = 0;
     g_menuUp = false;
+    FreeLayout(cpu, g_line);
+    g_line = 0;
     FreePill(cpu, g_online);
-    FreePill(cpu, g_page.host);
-    FreePill(cpu, g_page.join);
-    for (uint32_t pill : g_page.rooms) {
-        FreePill(cpu, pill);
+    for (const uint32_t layout : g_page.layouts) {
+        FreeLayout(cpu, layout);
     }
-    for (uint32_t pill : g_page.names) {
-        FreePill(cpu, pill);
-    }
-    for (uint32_t icon : g_page.icons) {
-        if (icon) {
-            Call(cpu, kLayoutDt, {icon, 0xFFFFFFFFu});
-            FreeWithAllocator(cpu, icon);
-        }
-    }
-    if (g_page.layout) {
-        Call(cpu, kLayoutDt, {g_page.layout, 0xFFFFFFFFu});
-        FreeWithAllocator(cpu, g_page.layout);
-    }
+    FreeLayout(cpu, g_page.base);
     g_page = Page{};
     FreeDisc(cpu);
     MenuLog("online button freed");
@@ -696,22 +703,9 @@ int OnPanelGone(WcCpu* cpu, const WcHookCall*, void*)
 }
 
 void ClosePage(WcCpu* cpu, uint32_t scene);
-void EnterBrowse(WcCpu* cpu);
-void LeaveBrowse(WcCpu* cpu);
-void RefreshRooms(WcCpu* cpu);
-void RefreshRoom(WcCpu* cpu);
-void EnterRoom(WcCpu* cpu);
-void LeaveRoom(WcCpu* cpu);
-
-void ResetPills(WcCpu* cpu)
-{
-    if (g_page.host) {
-        SetPillText(cpu, g_page.host, s.wHost);
-    }
-    if (g_page.join) {
-        SetPillText(cpu, g_page.join, s.wJoin);
-    }
-}
+void SetView(WcCpu* cpu, View view, uint32_t sel, bool side);
+void Refresh(WcCpu* cpu);
+void PageTick(WcCpu* cpu);
 
 std::string StatusText()
 {
@@ -720,7 +714,7 @@ std::string StatusText()
     case LobbyPhase::Hosting:
         return "Opening room";
     case LobbyPhase::Browsing:
-        return "Rooms";
+        return g_page.view == View::Code ? "Room Code" : "Rooms";
     case LobbyPhase::Searching:
         return "Joining";
     case LobbyPhase::InRoom:
@@ -746,7 +740,7 @@ void OpenPopup(WcCpu* cpu, uint32_t scene, Popup kind)
     Call(cpu, kPaneHide, {s.pane});
     Drop(cpu, s.pane);
     Call(cpu, kLayoutPane, {s.pane, msg, kStrConfirmText});
-    Call(cpu, kPaneSetText, {s.pane, kind == Popup::Error ? s.wError : s.wRestart});
+    Call(cpu, kPaneSetText, {s.pane, kind == Popup::Error ? s.wError : kind == Popup::Version ? s.wVersion : s.wRestart});
     Drop(cpu, s.pane);
     Call(cpu, kLayoutRoot, {s.pane, msg});
     Call(cpu, kPaneShow, {s.pane});
@@ -755,7 +749,7 @@ void OpenPopup(WcCpu* cpu, uint32_t scene, Popup kind)
     Call(cpu, kWiiButtonBlink, {msg + kUnlockButton});
     g_api->write32(msg + kUnlockState, 1);
     g_popup = kind;
-    MenuLog(kind == Popup::Error ? "error window up" : "restart prompt up");
+    MenuLog(kind == Popup::Error ? "error window up" : kind == Popup::Version ? "version warning up" : "restart prompt up");
 }
 
 // same as the close press, no action
@@ -804,47 +798,31 @@ void LobbyTick(WcCpu* cpu)
     if (note == LobbyNote::HostLeft) {
         MenuLog("host left");
         DropPopup(cpu);
-        LeaveRoom(cpu);
-        LeaveBrowse(cpu);
+        SetView(cpu, View::Menu, 0, false);
         OpenPopup(cpu, g_pageScene, Popup::Error);
         return;
     }
     if (note == LobbyNote::Lost) {
         MenuLog("lost the matchmaker");
-        LeaveRoom(cpu);
-        LeaveBrowse(cpu);
-        ResetPills(cpu);
+        DropPopup(cpu);
+        SetView(cpu, View::Menu, 0, false);
     }
     if (note == LobbyNote::JoinFailed) {
-        MenuLog("couldn't join, back to the list");
-        ResetPills(cpu);
-        EnterBrowse(cpu);
+        MenuLog("couldn't join");
+        g_page.badCode = g_page.view == View::Code;
     }
-    const bool inRoom = LobbyCurrentPhase() == LobbyPhase::InRoom;
-    if (inRoom && !g_page.room) {
-        LeaveBrowse(cpu);
-        EnterRoom(cpu);
-    } else if (!inRoom && g_page.room) {
-        LeaveRoom(cpu);
+    if (note == LobbyNote::OtherVersion) {
+        MenuLog("room is on another version");
+        DropPopup(cpu);
+        OpenPopup(cpu, g_pageScene, Popup::Version);
     }
-    if (g_page.room) {
-        RefreshRoom(cpu);
+    const LobbyPhase phase = LobbyCurrentPhase();
+    if (phase == LobbyPhase::InRoom && g_page.view != View::Room) {
+        SetView(cpu, View::Room, 0, false);
+    } else if (phase == LobbyPhase::Idle && g_page.view != View::Menu) {
+        SetView(cpu, View::Menu, 0, false);
     }
-    if (g_page.browse) {
-        RefreshRooms(cpu);
-    }
-    if (LobbyCurrentPhase() == LobbyPhase::InRoom && !LobbyIsHost()) {
-        SetPillText(cpu, g_page.join, s.wJoined);
-    }
-    if (LobbyIsHost()) {
-        const int label = LobbyCanStart() ? 1 : 0;
-        if (label != g_hostLabel) {
-            g_hostLabel = label;
-            SetPillText(cpu, g_page.host, label ? s.wStart : s.wWaiting);
-        }
-    } else {
-        g_hostLabel = -1;
-    }
+    Refresh(cpu);
     const std::string text = StatusText();
     if (text != g_status) {
         g_status = text;
@@ -860,24 +838,7 @@ int OnPanelUpdate(WcCpu* cpu, const WcHookCall*, void*)
     if (g_online) {
         Call(cpu, kOptionUpdate, {g_online});
     }
-    if (g_page.layout) {
-        Call(cpu, kLayoutUpdate, {g_page.layout});
-    }
-    for (uint32_t pill : {g_page.host, g_page.join}) {
-        if (pill) {
-            Call(cpu, kOptionUpdate, {pill});
-        }
-    }
-    for (uint32_t pill : g_page.rooms) {
-        if (pill) {
-            Call(cpu, kOptionUpdate, {pill});
-        }
-    }
-    for (uint32_t pill : g_page.names) {
-        if (pill) {
-            Call(cpu, kOptionUpdate, {pill});
-        }
-    }
+    PageTick(cpu);
     return 1;
 }
 
@@ -885,7 +846,7 @@ int OnPanelUpdate(WcCpu* cpu, const WcHookCall*, void*)
 int OnLayoutContext(WcCpu* cpu, const WcHookCall* call, void*)
 {
     if (g_building && GuestStringIs(call->args[2], "Option")) {
-        g_api->gpr_set(cpu, 5, g_buildLayout ? g_buildLayout : s.sOnline);
+        g_api->gpr_set(cpu, 5, s.sOnline);
     }
     return 1;
 }
@@ -910,6 +871,7 @@ void Enter(WcCpu* cpu, uint32_t cursor)
     Drop(cpu, s.cursor);
     Call(cpu, kCursorSelectItem, {cursor, kItemOption});
     Call(cpu, kCursorFocus, {cursor});
+    SetRootVisible(cpu, cursor, false);
     Call(cpu, kSeStart, {scene + kSceneSe, kSeMove});
     g_self = false;
     g_focused = true;
@@ -924,291 +886,432 @@ void Restore(WcCpu* cpu, uint32_t cursor)
     Call(cpu, kModePanelCursorParent, {s.cursor, g_panel, kModeOption});
     Call(cpu, kCursorSetPos, {cursor, kItemOption, s.cursor});
     Drop(cpu, s.cursor);
+    SetRootVisible(cpu, cursor, true);
     g_self = false;
     g_focused = false;
     MenuLog("focus back to delete file");
 }
 
-void SetItemPane(WcCpu* cpu, uint32_t cursor, uint32_t item, uint32_t pill)
+// same beat as the game's cursor: up in 3, hold to 8, out by 30, off to 40
+float PulseAlpha(uint32_t frame)
 {
-    Call(cpu, kOptionCursorParent, {s.cursor, pill});
-    Call(cpu, kCursorSetPos, {cursor, item, s.cursor});
-    Drop(cpu, s.cursor);
-}
-
-void ResetItemPane(WcCpu* cpu, uint32_t cursor, uint32_t item, uint32_t mode)
-{
-    Call(cpu, kModePanelCursorParent, {s.cursor, g_panel, mode});
-    Call(cpu, kCursorSetPos, {cursor, item, s.cursor});
-    Drop(cpu, s.cursor);
-}
-
-uint32_t SlotCount()
-{
-    if (g_page.room) {
-        return 1;
+    const float t = static_cast<float>(frame % 40);
+    if (t < 3.0f) {
+        return t / 3.0f;
     }
-    if (!g_page.browse) {
-        return 2;
+    if (t < 8.0f) {
+        return 1.0f;
     }
-    const uint32_t n = static_cast<uint32_t>(LobbyRooms().size());
-    return n == 0 ? 1 : (n < kRoomPills ? n : kRoomPills);
-}
-
-uint32_t ItemAt(uint32_t i)
-{
-    if (g_page.room) {
-        return LobbyIsHost() ? kItemTheater : kItemSound;
+    if (t >= 30.0f) {
+        return 0.0f;
     }
-    return g_page.browse ? kRoomItems[i] : (i == 0 ? kItemTheater : kItemSound);
+    const float x = (t - 8.0f) / 22.0f;
+    return 1.0f - x * x * (3.0f - 2.0f * x);
 }
 
-uint32_t PillAt(uint32_t i)
+uint32_t RoomCount()
 {
-    if (g_page.room) {
-        return LobbyIsHost() ? g_page.host : g_page.join;
+    return LobbyListed() ? static_cast<uint32_t>(LobbyRooms().size()) : 0;
+}
+
+bool NoRooms()
+{
+    return LobbyListed() && LobbyRooms().empty();
+}
+
+// button under the cursor, empty for none
+std::string Picked()
+{
+    switch (g_page.view) {
+    case View::Menu:
+        return g_page.sel == 0 ? "Host" : "Join";
+    case View::List:
+        if (g_page.side) {
+            return g_page.sel == 0 ? "Enter" : "Again";
+        }
+        if (NoRooms()) {
+            return "NHost";
+        }
+        return RoomCount() ? "Row" + std::to_string(g_page.sel - g_page.top) : "";
+    case View::Code:
+        return g_page.sel < 4 ? "Key" + std::to_string(g_page.sel) : "CJoin";
+    case View::Room:
+        return "Act";
     }
-    return g_page.browse ? g_page.rooms[i] : (i == 0 ? g_page.host : g_page.join);
+    return "";
 }
 
-void Select(WcCpu* cpu, uint32_t cursor, uint32_t next)
+void CursorTick(WcCpu* cpu)
 {
-    g_self = true;
-    Call(cpu, kOptionUnfocus, {PillAt(g_page.sel)});
-    Call(cpu, kCursorSelectItem, {cursor, ItemAt(next)});
-    // pills are delete file shaped
-    Call(cpu, kCursorSetShape, {cursor, kItemOption});
-    Call(cpu, kCursorFocus, {cursor});
-    Call(cpu, kOptionFocus, {PillAt(next)});
-    g_self = false;
-    g_page.sel = next;
-}
-
-void OpenPage(WcCpu* cpu, uint32_t scene)
-{
-    if (!g_page.layout || !g_page.host || !g_page.join) {
+    const std::string now = Picked();
+    if (now != g_page.cursor) {
+        if (!g_page.cursor.empty()) {
+            SetPaneAlpha(cpu, LayoutOf(g_page.cursor), g_page.cursor + "L", 0.0f);
+            SetPaneScale(cpu, LayoutOf(g_page.cursor), g_page.cursor + "L", 1.0f, 1.0f);
+            SetPaneScale(cpu, LayoutOf(g_page.cursor), g_page.cursor, 1.0f, 1.0f);
+        }
+        g_page.cursor = now;
+        g_page.pulse = 0;
+        g_page.press = 0;
+    }
+    if (now.empty()) {
         return;
     }
-    const uint32_t cursor = scene + kCursorInScene;
-    g_self = true;
-    Call(cpu, kOptionUnfocus, {g_online});
-    Call(cpu, kPanelDisappear, {g_panel, 0});
-    SetRootVisible(cpu, g_page.layout, true);
-    Call(cpu, kLayoutPlay, {g_page.layout, s.sOpen});
-    Call(cpu, kFrameUpSetText, {scene + kFrameUpInScene, s.wOnline});
-    SetItemPane(cpu, cursor, kItemTheater, g_page.host);
-    SetItemPane(cpu, cursor, kItemSound, g_page.join);
-    g_self = false;
-    g_page.open = true;
-    g_page.browse = false;
-    g_page.sel = 0;
-    Select(cpu, cursor, 0);
-    g_pageScene = scene;
-    g_status = "Online";
-    MenuLog("online page open");
+    if (g_page.press) {
+        // decide: outline flies off, button dips
+        const float t = static_cast<float>(16 - g_page.press);
+        const float out = t < 10.0f ? t / 10.0f : 1.0f;
+        SetPaneScale(cpu, LayoutOf(now), now + "L", 1.0f + 0.35f * out, 1.0f + 0.35f * out);
+        SetPaneAlpha(cpu, LayoutOf(now), now + "L", 1.0f - t / 15.0f);
+        const float dip = t < 2.0f ? t / 2.0f : t < 10.0f ? 1.0f - (t - 2.0f) / 8.0f : 0.0f;
+        SetPaneScale(cpu, LayoutOf(now), now, 1.0f - 0.1f * dip, 1.0f - 0.1f * dip);
+        if (--g_page.press == 0) {
+            SetPaneScale(cpu, LayoutOf(now), now + "L", 1.0f, 1.0f);
+            SetPaneScale(cpu, LayoutOf(now), now, 1.0f, 1.0f);
+            g_page.pulse = 0;
+        }
+        return;
+    }
+    SetPaneAlpha(cpu, LayoutOf(now), now + "L", PulseAlpha(g_page.pulse++));
 }
 
-// room labels and which pills show
+void FadeIn(WcCpu* cpu, const char* pane, float x)
+{
+    const float e = 1.0f - (1.0f - x) * (1.0f - x);
+    SetPaneAlpha(cpu, LayoutOf(pane), pane, x);
+    SetPaneScale(cpu, LayoutOf(pane), pane, 0.9f + 0.1f * e, 0.9f + 0.1f * e);
+}
+
+void FadeScreens(WcCpu* cpu, float x)
+{
+    for (const char* pane : {"MenuN", "ListN", "NoneN", "SideN", "CodeN", "RoomN"}) {
+        FadeIn(cpu, pane, x);
+    }
+}
+
+void PageTick(WcCpu* cpu)
+{
+    if (g_line) {
+        const bool lit = g_focused && !g_page.open;
+        SetPaneAlpha(cpu, g_line, "Line", lit ? PulseAlpha(g_linePulse++) : 0.0f);
+        if (!lit) {
+            g_linePulse = 0;
+        }
+        Call(cpu, kLayoutUpdate, {g_line});
+    }
+    if (!g_page.ready) {
+        return;
+    }
+    for (const uint32_t layout : g_page.layouts) {
+        Call(cpu, kLayoutUpdate, {layout});
+    }
+    if (g_page.base) {
+        Call(cpu, kLayoutUpdate, {g_page.base});
+    }
+    if (!g_page.open) {
+        if (g_page.out) {
+            SetPageAlpha(cpu, static_cast<float>(--g_page.out) / kOutFrames);
+            if (!g_page.out) {
+                SetPageVisible(cpu, false);
+            }
+        }
+        return;
+    }
+    if (g_page.in < kInFrames) {
+        const float x = std::max(0.0f, static_cast<float>(++g_page.in) / kInFrames);
+        FadeScreens(cpu, x);
+    } else if (g_page.blink < kInFrames) {
+        FadeIn(cpu, "ListN", static_cast<float>(++g_page.blink) / kInFrames);
+    }
+    CursorTick(cpu);
+}
+
+void ShowScreen(WcCpu* cpu)
+{
+    const View v = g_page.view;
+    Show(cpu, "MenuN", v == View::Menu);
+    Show(cpu, "ListN", v == View::List && !NoRooms());
+    Show(cpu, "NoneN", v == View::List && NoRooms());
+    Show(cpu, "SideN", v == View::List);
+    Show(cpu, "CodeN", v == View::Code);
+    Show(cpu, "RoomN", v == View::Room);
+}
+
+void RefreshMenu(WcCpu* cpu)
+{
+    Text(cpu, "HelpT", g_page.sel == 0 ? "Start a room and invite up to three friends."
+                                       : "Find a room, or type in a code from a friend.");
+}
+
 void RefreshRooms(WcCpu* cpu)
 {
+    // hold the list still while joining
+    if (LobbyCurrentPhase() != LobbyPhase::Browsing) {
+        return;
+    }
     const auto& rooms = LobbyRooms();
-    const uint32_t shown = SlotCount();
-    for (uint32_t i = 0; i < kRoomPills; ++i) {
-        std::string text;
-        if (i < rooms.size()) {
-            text = LobbyCodeText(rooms[i].code) + "  " + std::to_string(rooms[i].players) + "/" +
-                   std::to_string(rooms[i].cap);
-        } else if (i == 0) {
-            // narrow space in this font
-            text = "No  rooms";
-        }
-        const bool visible = i < shown;
-        if (visible != g_page.roomShown[i]) {
-            g_page.roomShown[i] = visible;
-            SetPaneVisible(cpu, g_page.layout, s.sRoomPane[i], visible);
-        }
-        if (text != g_page.roomText[i]) {
-            g_page.roomText[i] = text;
-            PutWide(s.wRoom[i], text.c_str());
-            SetPillText(cpu, g_page.rooms[i], s.wRoom[i]);
+    const uint32_t n = RoomCount();
+    if (!g_page.side) {
+        g_page.sel = n == 0 ? 0 : std::min(g_page.sel, n - 1);
+        if (g_page.sel < g_page.top) {
+            g_page.top = g_page.sel;
+        } else if (g_page.sel >= g_page.top + kRows) {
+            g_page.top = g_page.sel + 1 - kRows;
         }
     }
-    if (g_page.sel >= shown) {
-        Select(cpu, g_pageScene + kCursorInScene, shown - 1);
+    g_page.top = std::min(g_page.top, n > kRows ? n - kRows : 0);
+    ShowScreen(cpu);
+    for (uint32_t i = 0; i < kRows; ++i) {
+        const std::string row = "Row" + std::to_string(i);
+        const uint32_t at = g_page.top + i;
+        Show(cpu, row, at < n);
+        if (at >= n) {
+            continue;
+        }
+        Text(cpu, row + "C", LobbyCodeText(rooms[at].code));
+        Text(cpu, row + "N", rooms[at].name, kNameMax);
+        for (uint32_t p = 0; p < 4; ++p) {
+            Show(cpu, row + "P" + std::to_string(p), p < rooms[at].players);
+        }
     }
 }
 
-// player rows: name, color icon
+void RefreshCode(WcCpu* cpu)
+{
+    for (uint32_t i = 0; i < 4; ++i) {
+        Text(cpu, "Key" + std::to_string(i) + "T", std::string(1, kCodeChars[g_page.code[i]]));
+    }
+    Text(cpu, "CodeD", g_page.badCode ? "No open room with that code." : "Enter the code from your friend.");
+    Show(cpu, "ArrowN", g_page.sel < 4);
+    if (g_page.sel < 4) {
+        Pane(cpu, g_page.layouts[1], "ArrowN");
+        PutF32(s.vec, kKeyX + kKeyStep * static_cast<float>(g_page.sel));
+        PutF32(s.vec + 4, kKeyY);
+        PutF32(s.vec + 8, 0.0f);
+        Call(cpu, kPaneSetTrans, {s.pane, s.vec});
+        Drop(cpu, s.pane);
+    }
+}
+
 void RefreshRoom(WcCpu* cpu)
 {
     const auto names = LobbyNames();
     const auto pings = LobbyPings();
-    for (uint32_t i = 0; i < kRoomPills; ++i) {
-        const bool visible = i < names.size();
-        if (visible != g_page.nameShown[i]) {
-            g_page.nameShown[i] = visible;
-            SetPaneVisible(cpu, g_page.layout, s.sNamePane[i], visible);
-            if (g_page.icons[i]) {
-                SetRootVisible(cpu, g_page.icons[i], visible);
-            }
-        }
-        const std::string text = visible ? names[i] : "";
-        if (text != g_page.nameText[i] && g_page.names[i]) {
-            g_page.nameText[i] = text;
-            PutWide(s.wName[i], text.c_str());
-            // shadow pane is the visible one, title holds the ping
-            SetPillPane(cpu, g_page.names[i], s.sShadowN, s.wName[i]);
-        }
-        const int ms = i < pings.size() ? pings[i] : -1;
-        const std::string ping = ms < 0 ? "" : std::to_string(std::min(ms, 999)) + "ms";
-        if (ping != g_page.pingText[i] && g_page.names[i]) {
-            g_page.pingText[i] = ping;
-            PutWide(s.wPing[i], ping.c_str());
-            SetPillPane(cpu, g_page.names[i], s.sTitleN, s.wPing[i]);
-        }
+    for (uint32_t i = 0; i < kRows; ++i) {
+        const std::string seat = "Seat" + std::to_string(i);
+        const bool here = i < names.size();
+        Show(cpu, seat + "S", here);
+        Show(cpu, seat + "F", here);
+        Show(cpu, seat + "O", !here);
+        Show(cpu, seat + "V", !here);
+        Text(cpu, seat + "N", here ? names[i] : "", kNameMax);
+        const int ms = here && i < pings.size() ? pings[i] : -1;
+        Text(cpu, seat + "M", ms < 0 ? "" : std::to_string(std::min(ms, 999)) + "ms");
+    }
+    Text(cpu, "ActT", !LobbyIsHost() ? "Joined" : LobbyCanStart() ? "Start Game" : "Waiting");
+}
+
+void Refresh(WcCpu* cpu)
+{
+    switch (g_page.view) {
+    case View::Menu:
+        RefreshMenu(cpu);
+        break;
+    case View::List:
+        RefreshRooms(cpu);
+        break;
+    case View::Code:
+        RefreshCode(cpu);
+        break;
+    case View::Room:
+        RefreshRoom(cpu);
+        break;
     }
 }
 
-void EnterRoom(WcCpu* cpu)
+void SetView(WcCpu* cpu, View view, uint32_t sel = 0, bool side = false)
 {
-    const uint32_t cursor = g_pageScene + kCursorInScene;
-    const bool host = LobbyIsHost();
-    g_self = true;
-    Call(cpu, kOptionUnfocus, {PillAt(g_page.sel)});
-    SetPaneVisible(cpu, g_page.layout, host ? s.sSound : s.sTheater, false);
-    MovePaneScaled(cpu, g_page.layout, host ? s.sTheater : s.sSound, 0.0f, kBottomY, 1.2f);
-    g_self = false;
-    g_page.room = true;
-    g_page.sel = 0;
-    // force the first refresh to set every row
-    const size_t count = LobbyNames().size();
-    for (uint32_t i = 0; i < kRoomPills; ++i) {
-        g_page.nameText[i] = "?";
-        g_page.pingText[i] = "?";
-        g_page.nameShown[i] = !(i < count);
-    }
-    RefreshRoom(cpu);
-    Select(cpu, cursor, 0);
-    MenuLog("room view open");
+    static const char* const kNames[] = {"menu", "rooms", "code", "room"};
+    g_page.view = view;
+    g_page.sel = sel;
+    g_page.side = side;
+    g_page.in = 0;
+    g_page.blink = kInFrames;
+    FadeScreens(cpu, 0.0f);
+    ShowScreen(cpu);
+    Refresh(cpu);
+    MenuLog("online screen: %s", kNames[static_cast<int>(view)]);
 }
 
-void LeaveRoom(WcCpu* cpu)
+void OpenPage(WcCpu* cpu, uint32_t scene)
 {
-    if (!g_page.room) {
+    if (!g_page.ready) {
         return;
     }
-    const uint32_t cursor = g_pageScene + kCursorInScene;
     g_self = true;
-    Call(cpu, kOptionUnfocus, {PillAt(g_page.sel)});
-    for (uint32_t i = 0; i < kRoomPills; ++i) {
-        SetPaneVisible(cpu, g_page.layout, s.sNamePane[i], false);
-        if (g_page.icons[i]) {
-            SetRootVisible(cpu, g_page.icons[i], false);
-        }
-        g_page.nameShown[i] = false;
-    }
-    MovePaneScaled(cpu, g_page.layout, s.sTheater, -150.0f, 30.0f, 1.35f);
-    MovePaneScaled(cpu, g_page.layout, s.sSound, 150.0f, 30.0f, 1.35f);
-    SetPaneVisible(cpu, g_page.layout, s.sTheater, true);
-    SetPaneVisible(cpu, g_page.layout, s.sSound, true);
+    Call(cpu, kOptionUnfocus, {g_online});
+    Call(cpu, kPanelDisappear, {g_panel, 0});
+    Call(cpu, kFrameUpSetText, {scene + kFrameUpInScene, s.wOnline});
     g_self = false;
-    g_page.room = false;
-    g_page.sel = 0;
-    ResetPills(cpu);
-    Select(cpu, cursor, 0);
-    MenuLog("room view closed");
-}
-
-void EnterBrowse(WcCpu* cpu)
-{
-    const uint32_t cursor = g_pageScene + kCursorInScene;
-    g_self = true;
-    Call(cpu, kOptionUnfocus, {PillAt(g_page.sel)});
-    SetPaneVisible(cpu, g_page.layout, s.sTheater, false);
-    SetPaneVisible(cpu, g_page.layout, s.sSound, false);
-    for (uint32_t i = 0; i < kRoomPills; ++i) {
-        SetItemPane(cpu, cursor, kRoomItems[i], g_page.rooms[i]);
-        g_page.roomText[i] = "?";
-        g_page.roomShown[i] = false;
+    SetPageAlpha(cpu, 1.0f);
+    SetPageVisible(cpu, true);
+    if (g_page.base) {
+        SetRootVisible(cpu, g_page.base, true);
+        Call(cpu, kLayoutPlay, {g_page.base, s.sOpen});
     }
-    g_self = false;
-    g_page.browse = true;
-    g_page.sel = 0;
-    RefreshRooms(cpu);
-    Select(cpu, cursor, 0);
-    MenuLog("room browser open");
-}
-
-void LeaveBrowse(WcCpu* cpu)
-{
-    if (!g_page.browse) {
-        return;
-    }
-    const uint32_t cursor = g_pageScene + kCursorInScene;
-    g_self = true;
-    Call(cpu, kOptionUnfocus, {PillAt(g_page.sel)});
-    for (uint32_t i = 0; i < kRoomPills; ++i) {
-        SetPaneVisible(cpu, g_page.layout, s.sRoomPane[i], false);
-        g_page.roomShown[i] = false;
-    }
-    SetPaneVisible(cpu, g_page.layout, s.sTheater, true);
-    SetPaneVisible(cpu, g_page.layout, s.sSound, true);
-    SetItemPane(cpu, cursor, kItemTheater, g_page.host);
-    SetItemPane(cpu, cursor, kItemSound, g_page.join);
-    ResetItemPane(cpu, cursor, kItemRooms, kModeRooms);
-    ResetItemPane(cpu, cursor, kItemHelp, kModeHelp);
-    g_self = false;
-    g_page.browse = false;
-    // back on join
-    g_page.sel = 1;
-    Call(cpu, kCursorSelectItem, {cursor, kItemSound});
-    Call(cpu, kCursorSetShape, {cursor, kItemOption});
-    Call(cpu, kCursorFocus, {cursor});
-    Call(cpu, kOptionFocus, {g_page.join});
-    MenuLog("room browser closed");
+    g_page.open = true;
+    g_page.out = 0;
+    g_pageScene = scene;
+    g_status = "Online";
+    SetView(cpu, View::Menu);
+    g_page.in = -kOpenWait;
+    MenuLog("online page open");
 }
 
 void ClosePage(WcCpu* cpu, uint32_t scene)
 {
-    const uint32_t cursor = scene + kCursorInScene;
     DropPopup(cpu);
-    LeaveRoom(cpu);
-    LeaveBrowse(cpu);
     LobbyLeave();
-    ResetPills(cpu);
     g_self = true;
-    Call(cpu, kOptionUnfocus, {PillAt(g_page.sel)});
-    Call(cpu, kLayoutPlay, {g_page.layout, s.sClose});
     Call(cpu, kPanelAppear, {g_panel, 0});
     const uint32_t title = Call(cpu, kTextTitleMenu, {s.sMainTitle});
     Call(cpu, kFrameUpSetText, {scene + kFrameUpInScene, title});
-    ResetItemPane(cpu, cursor, kItemTheater, kModeTheater);
-    ResetItemPane(cpu, cursor, kItemSound, kModeSound);
     // back onto the online button
-    Call(cpu, kCursorSelectItem, {cursor, kItemOption});
-    Call(cpu, kCursorFocus, {cursor});
     Call(cpu, kOptionFocus, {g_online});
     g_self = false;
+    if (g_page.base) {
+        Call(cpu, kLayoutPlay, {g_page.base, s.sClose});
+    }
     g_page.open = false;
+    g_page.out = kOutFrames;
     MenuLog("online page closed");
 }
 
-// left/right on host/join, up/down on rooms
-int PageMove(WcCpu* cpu, uint32_t cursor, uint32_t dir)
+void MoveSound(WcCpu* cpu)
 {
-    const uint32_t count = SlotCount();
-    uint32_t next = g_page.sel;
-    const bool back = g_page.browse ? dir == kUp : dir == kLeft;
-    const bool fwd = g_page.browse ? dir == kDown : dir == kRight;
-    if (fwd && next + 1 < count) {
-        ++next;
-    } else if (back && next > 0) {
-        --next;
+    Call(cpu, kSeStart, {g_pageScene + kSceneSe, kSeMove});
+}
+
+int PageMove(WcCpu* cpu, uint32_t dir)
+{
+    // nothing to move while a room opens
+    const LobbyPhase phase = LobbyCurrentPhase();
+    if (phase == LobbyPhase::Hosting || phase == LobbyPhase::Searching) {
+        return 0;
     }
-    if (next != g_page.sel) {
-        Select(cpu, cursor, next);
+    const uint32_t sel = g_page.sel;
+    const bool side = g_page.side;
+    bool spun = false;
+    if (g_page.view == View::Menu) {
+        g_page.sel = dir == kLeft ? 0 : dir == kRight ? 1 : sel;
+    } else if (g_page.view == View::List) {
+        const uint32_t n = RoomCount();
+        if (!side) {
+            if (dir == kRight) {
+                g_page.side = true;
+                g_page.sel = sel - g_page.top >= 2 ? 1 : 0;
+            } else if (dir == kUp && sel > 0) {
+                --g_page.sel;
+            } else if (dir == kDown && sel + 1 < n) {
+                ++g_page.sel;
+            }
+        } else if (dir == kUp || dir == kDown) {
+            g_page.sel = dir == kDown ? 1 : 0;
+        } else if (dir == kLeft && LobbyListed()) {
+            g_page.side = false;
+            g_page.sel = n ? std::min(g_page.top + 1 + sel, n - 1) : 0;
+        }
+    } else if (g_page.view == View::Code) {
+        if (dir == kLeft && sel > 0) {
+            --g_page.sel;
+        } else if (dir == kRight && sel < 4) {
+            ++g_page.sel;
+        } else if (sel < 4 && (dir == kUp || dir == kDown)) {
+            uint32_t& c = g_page.code[sel];
+            c = (c + (dir == kUp ? 1 : kCodeCount - 1)) % kCodeCount;
+            spun = true;
+        }
+    }
+    if (spun || sel != g_page.sel || side != g_page.side) {
+        g_page.badCode = false;
+        MoveSound(cpu);
+        Refresh(cpu);
     }
     return 0;
+}
+
+// true when the press did something
+bool PageDecide(WcCpu* cpu)
+{
+    const LobbyPhase phase = LobbyCurrentPhase();
+    if (phase == LobbyPhase::Hosting || phase == LobbyPhase::Searching) {
+        return false;
+    }
+    const std::string at = Picked();
+    if (at == "Host" || at == "NHost") {
+        return LobbyHost();
+    }
+    if (at == "Join") {
+        if (!LobbyBrowse()) {
+            return false;
+        }
+        g_page.top = 0;
+        SetView(cpu, View::List);
+        return true;
+    }
+    if (at == "Enter") {
+        g_page.badCode = false;
+        SetView(cpu, View::Code);
+        return true;
+    }
+    if (at == "Again") {
+        LobbyRefresh();
+        g_page.blink = 0;
+        return true;
+    }
+    if (at.compare(0, 3, "Row") == 0) {
+        LobbyJoinCode(LobbyRooms()[g_page.sel].code);
+        return true;
+    }
+    if (g_page.view == View::Code) {
+        if (g_page.sel < 4) {
+            ++g_page.sel;
+            Refresh(cpu);
+            return true;
+        }
+        std::string code;
+        for (const uint32_t c : g_page.code) {
+            code += kCodeChars[c];
+        }
+        LobbyJoinCode(LobbyCodeFrom(code));
+        return true;
+    }
+    if (g_page.view == View::Room && LobbyIsHost() && LobbyCanStart()) {
+        OpenPopup(cpu, g_pickScene, Popup::HostStart);
+        return true;
+    }
+    return false;
+}
+
+void PageCancel(WcCpu* cpu)
+{
+    const LobbyPhase phase = LobbyCurrentPhase();
+    if (phase == LobbyPhase::Searching) {
+        // call off the join, stay here
+        LobbyBrowse();
+        return;
+    }
+    if (g_page.view == View::Code) {
+        SetView(cpu, View::List, 0, true);
+        return;
+    }
+    if (g_page.view == View::Menu && phase == LobbyPhase::Idle) {
+        ClosePage(cpu, g_pickScene);
+        return;
+    }
+    const uint32_t back = g_page.view == View::List ? 1 : 0;
+    LobbyLeave();
+    SetView(cpu, View::Menu, back);
 }
 
 int OnCursorMove(WcCpu* cpu, const WcHookCall* call, void*)
@@ -1217,7 +1320,7 @@ int OnCursorMove(WcCpu* cpu, const WcHookCall* call, void*)
         return 0;
     }
     if (g_page.open) {
-        return PageMove(cpu, call->args[0], call->args[1]);
+        return PageMove(cpu, call->args[1]);
     }
     const uint32_t cursor = call->args[0];
     const uint32_t dir = call->args[1];
@@ -1263,6 +1366,7 @@ int OnCursorSelect(WcCpu* cpu, const WcHookCall* call, void*)
 {
     if (g_page.open && !g_self) {
         g_page.open = false;
+        g_page.out = kOutFrames;
     }
     if (g_focused && !g_self) {
         Restore(cpu, call->args[0]);
@@ -1285,45 +1389,11 @@ int OnDecideSequence(WcCpu* cpu, const WcHookCall* call, void*)
         OpenPage(cpu, g_pickScene);
         return 0;
     }
-    const LobbyPhase phase = LobbyCurrentPhase();
-    bool ok = false;
-    if (g_page.room) {
-        if (LobbyIsHost() && LobbyCanStart()) {
-            OpenPopup(cpu, g_pickScene, Popup::HostStart);
-            Call(cpu, kSeStart, {g_pickScene + kSceneSe, kSeDecide});
-        }
-        return 0;
-    }
-    if (g_page.browse) {
-        const auto& rooms = LobbyRooms();
-        if (g_page.sel < rooms.size()) {
-            LobbyJoinCode(rooms[g_page.sel].code);
-            LeaveBrowse(cpu);
-            SetPillText(cpu, g_page.join, s.wSearching);
-            ok = true;
-        }
-        MenuLog("room %u picked, %s", g_page.sel, ok ? "ok" : "ignored");
-    } else if (g_page.sel == 0) {
-        if (phase == LobbyPhase::Idle) {
-            ok = LobbyHost();
-            if (ok) {
-                g_hostLabel = 0;
-                SetPillText(cpu, g_page.host, s.wWaiting);
-            }
-        } else if (LobbyIsHost() && LobbyCanStart()) {
-            OpenPopup(cpu, g_pickScene, Popup::HostStart);
-            ok = true;
-        }
-    } else if (phase == LobbyPhase::Idle) {
-        ok = LobbyBrowse();
-        if (ok) {
-            EnterBrowse(cpu);
-        }
-    }
-    if (!g_page.browse || !ok) {
-        MenuLog("%s picked, %s", g_page.sel == 0 ? "host" : "join", ok ? "ok" : "ignored");
-    }
+    const std::string at = g_page.cursor;
+    const bool ok = PageDecide(cpu);
+    MenuLog("%s picked, %s", at.c_str(), ok ? "ok" : "ignored");
     if (ok) {
+        g_page.press = at == Picked() ? 15 : 0;
         Call(cpu, kSeStart, {g_pickScene + kSceneSe, kSeDecide});
     }
     return 0;
@@ -1341,18 +1411,7 @@ int OnCancelSequence(WcCpu* cpu, const WcHookCall* call, void*)
     if (g_popup != Popup::None) {
         return 0;
     }
-    if (g_page.browse) {
-        LobbyLeave();
-        LeaveBrowse(cpu);
-        ResetPills(cpu);
-        return 0;
-    }
-    if (g_page.room) {
-        LobbyLeave();
-        LeaveRoom(cpu);
-        return 0;
-    }
-    ClosePage(cpu, g_pickScene);
+    PageCancel(cpu);
     return 0;
 }
 

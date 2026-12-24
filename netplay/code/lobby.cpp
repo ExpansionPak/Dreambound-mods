@@ -71,6 +71,7 @@ constexpr uint8_t kRelayed = 0x84;
 constexpr auto kRelayAfter = std::chrono::seconds(3);
 constexpr auto kRelayAskEvery = std::chrono::seconds(1);
 constexpr uint8_t kErrNoRoom = 2;
+constexpr uint8_t kErrMismatch = 4;
 
 // p2p between lobby members
 constexpr uint32_t kHello = 0x48504244; // DBPH
@@ -79,8 +80,8 @@ constexpr uint32_t kChunkAck = 0x41534244; // DBSA
 constexpr uint32_t kChunkSize = 1024;
 constexpr uint32_t kWindow = 16;
 
-// bump when lockstep or save sync changes
-constexpr uint32_t kBuild = 2;
+// bump when lockstep, save sync or the menu archives change
+constexpr uint32_t kBuild = 3;
 
 constexpr auto kKeepalive = std::chrono::milliseconds(2000);
 constexpr auto kPunchEvery = std::chrono::milliseconds(200);
@@ -109,6 +110,13 @@ std::string CleanName(const std::string& in)
         }
     }
     return out.empty() ? "Dreambound Player" : out;
+}
+
+// room list carries 16 letters, the stock name has 17
+std::string ListedName(const std::string& in)
+{
+    const std::string stock = CleanName("");
+    return in == stock.substr(0, 16) ? stock : CleanName(in);
 }
 
 struct Member {
@@ -168,6 +176,7 @@ struct Lobby {
     std::string root;
     LobbyNote note = LobbyNote::None;
     std::vector<LobbyRoom> rooms;
+    bool listed = false;
 };
 Lobby L;
 
@@ -302,10 +311,11 @@ uint32_t Fingerprint()
 
 bool OpenSocket()
 {
+    // every time, picks up a name changed in the launcher
+    ReadConfig();
     if (L.sock >= 0) {
         return true;
     }
-    ReadConfig();
     if (L.mmText.empty()) {
         MenuLog("no matchmaker set in netplay.txt");
         return false;
@@ -397,6 +407,7 @@ void Reset()
     L.saveDone = false;
     L.sessionDelay = 0;
     L.rooms.clear();
+    L.listed = false;
 }
 
 uint32_t NowMs(Clock::time_point at = Clock::now())
@@ -883,10 +894,12 @@ void Receive()
                 OnRoom(buf, static_cast<size_t>(n));
             } else if (buf[5] == kRooms && L.phase == LobbyPhase::Browsing && n >= 7) {
                 L.rooms.clear();
+                L.listed = true;
                 const uint32_t count = buf[6];
                 for (uint32_t i = 0; i < count && 7 + (i + 1) * 22 <= static_cast<uint32_t>(n); ++i) {
                     const uint8_t* e = buf + 7 + i * 22;
-                    L.rooms.push_back({Get32(e), e[4], e[5]});
+                    const char* name = reinterpret_cast<const char*>(e + 6);
+                    L.rooms.push_back({Get32(e), e[4], e[5], ListedName(std::string(name, strnlen(name, 16)))});
                 }
             } else if (buf[5] == kError && n >= 7) {
                 MenuLog("matchmaker error %u", buf[6]);
@@ -894,11 +907,11 @@ void Receive()
                     Reset();
                     L.note = LobbyNote::HostLeft;
                 } else if (L.phase == LobbyPhase::Searching) {
-                    // full or gone, back to the list
+                    // full, gone or another version, back to the list
                     L.code = 0;
                     L.phase = LobbyPhase::Browsing;
                     L.lastList = {};
-                    L.note = LobbyNote::JoinFailed;
+                    L.note = buf[6] == kErrMismatch ? LobbyNote::OtherVersion : LobbyNote::JoinFailed;
                 }
             }
             continue;
@@ -1060,6 +1073,23 @@ bool LobbyBrowse()
 const std::vector<LobbyRoom>& LobbyRooms()
 {
     return L.rooms;
+}
+
+bool LobbyListed()
+{
+    return L.listed;
+}
+
+void LobbyRefresh()
+{
+    L.lastList = {};
+}
+
+uint32_t LobbyCodeFrom(const std::string& text)
+{
+    uint32_t code = 0;
+    std::memcpy(&code, text.data(), std::min<size_t>(4, text.size()));
+    return code;
 }
 
 void LobbyJoinCode(uint32_t code)

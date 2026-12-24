@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -373,6 +374,70 @@ std::optional<Bytes> ApplyDelta(const Bytes& base, const Bytes& delta)
     return out;
 }
 
+// outlined ia4 font off the disc -> small i4 one, ink only, first sheets
+std::optional<Bytes> SmallFont(const Bytes& d, size_t keep)
+{
+    auto be16 = [&](size_t at) { return size_t(d[at] << 8 | d[at + 1]); };
+    constexpr size_t t = 48;
+    constexpr size_t kImage = 96;
+    if (d.size() < kImage || std::memcmp(&d[0], "RFNT", 4) != 0 || std::memcmp(&d[t], "TGLP", 4) != 0) {
+        return std::nullopt;
+    }
+    const size_t size = Be32(d, t + 4);
+    const size_t sheet = Be32(d, t + 12);
+    const size_t w = be16(t + 24);
+    const size_t h = be16(t + 26);
+    const size_t end = t + size;
+    if (be16(t + 18) != 2 || be16(t + 16) < keep || Be32(d, t + 28) != kImage || sheet != w * h || w % 8 || h % 8 ||
+        end > d.size() || kImage + keep * sheet > end) {
+        return std::nullopt;
+    }
+    Bytes out(d.begin(), d.begin() + kImage);
+    for (size_t s = 0; s < keep; ++s) {
+        // ia4 blocks are 8x4, i4 blocks 8x8
+        const uint8_t* base = &d[kImage + s * sheet];
+        for (size_t by = 0; by < h; by += 8) {
+            for (size_t bx = 0; bx < w; bx += 8) {
+                for (size_t y = 0; y < 8; ++y) {
+                    const uint8_t* row = base + ((by + y) / 4 * (w / 8) + bx / 8) * 32 + y % 4 * 8;
+                    auto ink = [&](size_t x) { return ((row[x] >> 4) * (row[x] & 15) + 7) / 15; };
+                    for (size_t x = 0; x < 8; x += 2) {
+                        out.push_back(uint8_t(ink(x) << 4 | ink(x + 1)));
+                    }
+                }
+            }
+        }
+    }
+    const size_t tail = out.size();
+    const size_t cut = end - tail;
+    out.insert(out.end(), d.begin() + end, d.end());
+    auto shift = [&](size_t at) {
+        if (const size_t v = Be32(out, at); v > end) {
+            PutBe32(out, at, uint32_t(v - cut));
+        }
+    };
+    PutBe32(out, 8, uint32_t(out.size()));
+    PutBe32(out, t + 4, uint32_t(size - cut));
+    PutBe32(out, t + 12, uint32_t(sheet / 2));
+    PutBe32(out, t + 16, uint32_t(keep << 16));
+    shift(36);
+    shift(40);
+    // width and char map chains
+    for (size_t p = tail; p + 20 <= out.size();) {
+        if (std::memcmp(&out[p], "CWDH", 4) == 0) {
+            shift(p + 12);
+        } else if (std::memcmp(&out[p], "CMAP", 4) == 0) {
+            shift(p + 16);
+        }
+        const size_t step = Be32(out, p + 4);
+        if (step < 8) {
+            return std::nullopt;
+        }
+        p += step;
+    }
+    return out;
+}
+
 std::string Unquote(std::string v)
 {
     const size_t a = v.find('"');
@@ -474,7 +539,8 @@ void PatchFiles(const char* root)
         if (jobs.empty() || op.kind.empty()) {
             continue;
         }
-        // copy <member> <archive> <member> / delta <member> <base member> <blob> / raw <member> <blob>, then hash
+        // copy <member> <archive> <member> / delta <member> <base member> <blob> / raw <member> <blob> /
+        // font <member> <loose file> <sheets>, then hash
         w >> op.member >> op.a;
         if (op.kind != "raw") {
             w >> op.b;
@@ -553,6 +619,10 @@ void PatchFiles(const char* root)
                 const auto blob = ReadFile(mod / "patch" / op.b);
                 if (m && blob) {
                     data = ApplyDelta(m->data, *blob);
+                }
+            } else if (op.kind == "font") {
+                if (const auto raw = ReadFile(*disc / fs::u8path(op.a))) {
+                    data = SmallFont(*raw, size_t(std::atoi(op.b.c_str())));
                 }
             } else if (op.kind == "raw") {
                 data = ReadFile(mod / "patch" / op.a);

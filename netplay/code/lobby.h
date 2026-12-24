@@ -5,12 +5,13 @@
 #include <vector>
 
 enum class LobbyPhase { Idle, Hosting, Browsing, Searching, InRoom };
-enum class LobbyNote { None, HostLeft, Lost, JoinFailed };
+enum class LobbyNote { None, HostLeft, Lost, JoinFailed, OtherVersion };
 
 struct LobbyRoom {
     uint32_t code = 0;
     uint32_t players = 0;
     uint32_t cap = 0;
+    std::string name;
 };
 
 void LobbyInit(const char* root);
@@ -18,8 +19,12 @@ bool LobbyHost();
 // list rooms until one is picked
 bool LobbyBrowse();
 const std::vector<LobbyRoom>& LobbyRooms();
+// matchmaker answered since LobbyBrowse
+bool LobbyListed();
+void LobbyRefresh();
 void LobbyJoinCode(uint32_t code);
 std::string LobbyCodeText(uint32_t code);
+uint32_t LobbyCodeFrom(const std::string& text);
 void LobbyLeave();
 // window close
 void LobbyOnExit();

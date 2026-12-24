@@ -10,126 +10,130 @@ delta root/anim/Online_Decide.brlan root/anim/Option_Decide.brlan af10b539ce0495
 delta root/anim/Online_Disable.brlan root/anim/Option_Disable.brlan 43480248fc3d4176.bin e00ec6c3deb1781a
 delta root/anim/Online_Enable.brlan root/anim/Option_Enable.brlan af54c739ce3e810a.bin 09e928957b80c82f
 delta root/anim/Online_Unlock.brlan root/anim/Option_Unlock.brlan 91a1ae7bb8086d99.bin 9c1a3cd1a6f25f3e
-delta root/anim/OnlinePage_CompUnlock.brlan root/anim/Option_CompUnlock.brlan 00d7386ef35eaeab.bin f31009b95212cc93
-delta root/anim/OnlinePage_Decide.brlan root/anim/Option_Decide.brlan af10b539ce0495a8.bin 29cf8447355e3420
-delta root/anim/OnlinePage_Disable.brlan root/anim/Option_Disable.brlan 43480248fc3d4176.bin e00ec6c3deb1781a
-delta root/anim/OnlinePage_Enable.brlan root/anim/Option_Enable.brlan af54c739ce3e810a.bin 09e928957b80c82f
-delta root/anim/OnlinePage_Unlock.brlan root/anim/Option_Unlock.brlan 91a1ae7bb8086d99.bin 9c1a3cd1a6f25f3e
-delta root/anim/OnlineWide_CompUnlock.brlan root/anim/Option_CompUnlock.brlan 00d7386ef35eaeab.bin f31009b95212cc93
-delta root/anim/OnlineWide_Decide.brlan root/anim/Option_Decide.brlan af10b539ce0495a8.bin 29cf8447355e3420
-delta root/anim/OnlineWide_Disable.brlan root/anim/Option_Disable.brlan 43480248fc3d4176.bin e00ec6c3deb1781a
-delta root/anim/OnlineWide_Enable.brlan root/anim/Option_Enable.brlan af54c739ce3e810a.bin 09e928957b80c82f
-delta root/anim/OnlineWide_Unlock.brlan root/anim/Option_Unlock.brlan 91a1ae7bb8086d99.bin 9c1a3cd1a6f25f3e
+delta root/blyt/Online.brlyt root/blyt/Option.brlyt 1053dc2993bb62e4.bin 44586ede47be3535
+raw root/blyt/OnlineMenu.brlyt a962720bd55ad4dc.bin a962720bd55ad4dc
+raw root/blyt/OnlineCode.brlyt 94ba3ba1d0c04be2.bin 94ba3ba1d0c04be2
+raw root/blyt/OnlineRoom.brlyt 35ad9f865cd8c6da.bin 35ad9f865cd8c6da
+raw root/blyt/OnlineLine.brlyt 62e4fb0c4bdcc7fc.bin 62e4fb0c4bdcc7fc
 delta root/blyt/OnlineDisc.brlyt root/blyt/FrameIcon.brlyt 6fc757191f4effec.bin 5ffbed1ea9926586
-delta root/blyt/Online.brlyt root/blyt/Option.brlyt 95d9c71a770dba2e.bin 87c4e620480eb704
-delta root/blyt/OnlineKirby1.brlyt root/blyt/KirbyIcon.brlyt 042eb01a42d25790.bin ff694fcb495e483d
-delta root/blyt/OnlineKirby2.brlyt root/blyt/KirbyIcon.brlyt 54e71cf53b916aef.bin 4d16770c7feb3a22
-delta root/blyt/OnlineKirby3.brlyt root/blyt/KirbyIcon.brlyt 866c95304807ccae.bin 8686ab4029cdcb13
-delta root/blyt/OnlineKirby4.brlyt root/blyt/KirbyIcon.brlyt 23663907f542fb1d.bin f57088167ebc2318
-delta root/blyt/OnlinePage.brlyt root/blyt/Option.brlyt 78c557c630002e9c.bin 6488332b45db696f
-delta root/blyt/OnlineWide.brlyt root/blyt/Option.brlyt 06a2a2ba3910ac6c.bin 20f775873eb4be39
-raw root/timg/GModeSelectOnlinePinkStButton.tpl 3e1cd50a449272dd.bin 3e1cd50a449272dd
+font root/font/OnlineHelp.brfnt font/jp/StaffCredits.brfnt 2 e19ad7ca75ecfef8
 delta root/timg/OnlineDiscIcon.tpl root/timg/ModeSelectIcon.tpl 85a00131b8cdc6df.bin fb075aa44ce93ed7
-raw root/timg/ModeSelectOnlinePinkStButton.tpl b32911b592f69242.bin b32911b592f69242
-raw root/timg/ModeSelectOnlinePinkStNoButton.tpl 6f0fbe81be00d819.bin 6f0fbe81be00d819
-copy root/timg/OnlineKirbyP1.tpl lyt/arena/Main.US_ENG.arc.cmp root/timg/KirbyIcon.tpl 7fdf60722fb1ae20
-copy root/timg/OnlineKirbyP2.tpl lyt/arena/Main.US_ENG.arc.cmp root/timg/KirbyYellowIcon.tpl 6dbf9b120cabc354
-copy root/timg/OnlineKirbyP3.tpl lyt/arena/Main.US_ENG.arc.cmp root/timg/KirbyRedIcon.tpl 6d99aeb434c0d220
-copy root/timg/OnlineKirbyP4.tpl lyt/arena/Main.US_ENG.arc.cmp root/timg/KirbyGreenIcon.tpl bfd71681bc614709
+raw root/timg/OnlineMode.tpl de3b46de7c0347d0.bin de3b46de7c0347d0
+raw root/timg/OnlineModeLine.tpl 833881fecc42ca31.bin 833881fecc42ca31
+raw root/timg/OnlineModeSh.tpl fd3d4b6075007c12.bin fd3d4b6075007c12
+raw root/timg/OnlineHost.tpl f1f2964f24814fe7.bin f1f2964f24814fe7
+raw root/timg/OnlineHostLine.tpl 718368058eb7216d.bin 718368058eb7216d
+raw root/timg/OnlineHostSh.tpl d2dcdb56c7e2b7b5.bin d2dcdb56c7e2b7b5
+raw root/timg/OnlineSmall.tpl e1ada70f129d62ac.bin e1ada70f129d62ac
+raw root/timg/OnlineSmallLine.tpl 7d874e37bca6d525.bin 7d874e37bca6d525
+raw root/timg/OnlineSmallSh.tpl 1931777b681aadba.bin 1931777b681aadba
+raw root/timg/OnlineRow.tpl e9f0e001bb967b8f.bin e9f0e001bb967b8f
+raw root/timg/OnlineRowLine.tpl 21bf0f8ac9309396.bin 21bf0f8ac9309396
+raw root/timg/OnlineRowSh.tpl 0640aca58bc2c4eb.bin 0640aca58bc2c4eb
+raw root/timg/OnlinePlayer.tpl d956e4572a520f7f.bin d956e4572a520f7f
+raw root/timg/OnlinePlayerSh.tpl 0640aca58bc2c4eb.bin 0640aca58bc2c4eb
+raw root/timg/OnlineOpen.tpl 38a5ebf9f89c198d.bin 38a5ebf9f89c198d
+raw root/timg/OnlineKey.tpl 6fd952cff0c272de.bin 6fd952cff0c272de
+raw root/timg/OnlineKeyLine.tpl 48acce15b58a6ae3.bin 48acce15b58a6ae3
+raw root/timg/OnlineKeySh.tpl c6fb86fc699a0adb.bin c6fb86fc699a0adb
+raw root/timg/OnlineCard.tpl 56d29a83566efc42.bin 56d29a83566efc42
+raw root/timg/OnlineCardSh.tpl c1653f9d77a5a3ed.bin c1653f9d77a5a3ed
+raw root/timg/OnlineHelp.tpl ac5389f2cac0abc4.bin ac5389f2cac0abc4
+raw root/timg/OnlineP1.tpl 18ee118c91f30634.bin 18ee118c91f30634
+raw root/timg/OnlineP2.tpl 217c285d94541105.bin 217c285d94541105
+raw root/timg/OnlineP3.tpl 7a521ea7a17af66f.bin 7a521ea7a17af66f
+raw root/timg/OnlineP4.tpl 6910f4fae8c10800.bin 6910f4fae8c10800
+raw root/timg/OnlineArrow.tpl 16dd74dc2015475f.bin 16dd74dc2015475f
+raw root/timg/OnlineMainLine.tpl 62b1096c3f759c68.bin 62b1096c3f759c68
+raw root/timg/ModeSelectOnlinePinkStButton.tpl 68b27aa60c02c8da.bin 68b27aa60c02c8da
+raw root/timg/GModeSelectOnlinePinkStButton.tpl 48dbe5258ec60963.bin 48dbe5258ec60963
+raw root/timg/ModeSelectOnlinePinkStNoButton.tpl 3100e034d1195b3f.bin 3100e034d1195b3f
 archive lyt/titlemenunew/Main.US_FRA.arc.cmp
 delta root/anim/Online_CompUnlock.brlan root/anim/Option_CompUnlock.brlan 00d7386ef35eaeab.bin f31009b95212cc93
 delta root/anim/Online_Decide.brlan root/anim/Option_Decide.brlan af10b539ce0495a8.bin 29cf8447355e3420
 delta root/anim/Online_Disable.brlan root/anim/Option_Disable.brlan 43480248fc3d4176.bin e00ec6c3deb1781a
 delta root/anim/Online_Enable.brlan root/anim/Option_Enable.brlan af54c739ce3e810a.bin 09e928957b80c82f
 delta root/anim/Online_Unlock.brlan root/anim/Option_Unlock.brlan 91a1ae7bb8086d99.bin 9c1a3cd1a6f25f3e
-delta root/anim/OnlinePage_CompUnlock.brlan root/anim/Option_CompUnlock.brlan 00d7386ef35eaeab.bin f31009b95212cc93
-delta root/anim/OnlinePage_Decide.brlan root/anim/Option_Decide.brlan af10b539ce0495a8.bin 29cf8447355e3420
-delta root/anim/OnlinePage_Disable.brlan root/anim/Option_Disable.brlan 43480248fc3d4176.bin e00ec6c3deb1781a
-delta root/anim/OnlinePage_Enable.brlan root/anim/Option_Enable.brlan af54c739ce3e810a.bin 09e928957b80c82f
-delta root/anim/OnlinePage_Unlock.brlan root/anim/Option_Unlock.brlan 91a1ae7bb8086d99.bin 9c1a3cd1a6f25f3e
-delta root/anim/OnlineWide_CompUnlock.brlan root/anim/Option_CompUnlock.brlan 00d7386ef35eaeab.bin f31009b95212cc93
-delta root/anim/OnlineWide_Decide.brlan root/anim/Option_Decide.brlan af10b539ce0495a8.bin 29cf8447355e3420
-delta root/anim/OnlineWide_Disable.brlan root/anim/Option_Disable.brlan 43480248fc3d4176.bin e00ec6c3deb1781a
-delta root/anim/OnlineWide_Enable.brlan root/anim/Option_Enable.brlan af54c739ce3e810a.bin 09e928957b80c82f
-delta root/anim/OnlineWide_Unlock.brlan root/anim/Option_Unlock.brlan 91a1ae7bb8086d99.bin 9c1a3cd1a6f25f3e
+delta root/blyt/Online.brlyt root/blyt/Option.brlyt 1053dc2993bb62e4.bin 1b2c20610309ca1a
+raw root/blyt/OnlineMenu.brlyt a962720bd55ad4dc.bin a962720bd55ad4dc
+raw root/blyt/OnlineCode.brlyt 94ba3ba1d0c04be2.bin 94ba3ba1d0c04be2
+raw root/blyt/OnlineRoom.brlyt 35ad9f865cd8c6da.bin 35ad9f865cd8c6da
+raw root/blyt/OnlineLine.brlyt 62e4fb0c4bdcc7fc.bin 62e4fb0c4bdcc7fc
 delta root/blyt/OnlineDisc.brlyt root/blyt/FrameIcon.brlyt 6fc757191f4effec.bin 5ffbed1ea9926586
-delta root/blyt/Online.brlyt root/blyt/Option.brlyt 95d9c71a770dba2e.bin c4ad9d8473b2d223
-delta root/blyt/OnlineKirby1.brlyt root/blyt/KirbyIcon.brlyt 042eb01a42d25790.bin ff694fcb495e483d
-delta root/blyt/OnlineKirby2.brlyt root/blyt/KirbyIcon.brlyt 54e71cf53b916aef.bin 4d16770c7feb3a22
-delta root/blyt/OnlineKirby3.brlyt root/blyt/KirbyIcon.brlyt 866c95304807ccae.bin 8686ab4029cdcb13
-delta root/blyt/OnlineKirby4.brlyt root/blyt/KirbyIcon.brlyt 23663907f542fb1d.bin f57088167ebc2318
-delta root/blyt/OnlinePage.brlyt root/blyt/Option.brlyt 78c557c630002e9c.bin 6f16510e1ad6e7a4
-delta root/blyt/OnlineWide.brlyt root/blyt/Option.brlyt bde625861c2a117a.bin 5e7ea8451919d5a2
-raw root/timg/GModeSelectOnlinePinkStButton.tpl 3e1cd50a449272dd.bin 3e1cd50a449272dd
+font root/font/OnlineHelp.brfnt font/jp/StaffCredits.brfnt 2 e19ad7ca75ecfef8
 delta root/timg/OnlineDiscIcon.tpl root/timg/ModeSelectIcon.tpl 85a00131b8cdc6df.bin fb075aa44ce93ed7
-raw root/timg/ModeSelectOnlinePinkStButton.tpl b32911b592f69242.bin b32911b592f69242
-raw root/timg/ModeSelectOnlinePinkStNoButton.tpl 6f0fbe81be00d819.bin 6f0fbe81be00d819
-copy root/timg/OnlineKirbyP1.tpl lyt/arena/Main.US_ENG.arc.cmp root/timg/KirbyIcon.tpl 7fdf60722fb1ae20
-copy root/timg/OnlineKirbyP2.tpl lyt/arena/Main.US_ENG.arc.cmp root/timg/KirbyYellowIcon.tpl 6dbf9b120cabc354
-copy root/timg/OnlineKirbyP3.tpl lyt/arena/Main.US_ENG.arc.cmp root/timg/KirbyRedIcon.tpl 6d99aeb434c0d220
-copy root/timg/OnlineKirbyP4.tpl lyt/arena/Main.US_ENG.arc.cmp root/timg/KirbyGreenIcon.tpl bfd71681bc614709
+raw root/timg/OnlineMode.tpl de3b46de7c0347d0.bin de3b46de7c0347d0
+raw root/timg/OnlineModeLine.tpl 833881fecc42ca31.bin 833881fecc42ca31
+raw root/timg/OnlineModeSh.tpl fd3d4b6075007c12.bin fd3d4b6075007c12
+raw root/timg/OnlineHost.tpl f1f2964f24814fe7.bin f1f2964f24814fe7
+raw root/timg/OnlineHostLine.tpl 718368058eb7216d.bin 718368058eb7216d
+raw root/timg/OnlineHostSh.tpl d2dcdb56c7e2b7b5.bin d2dcdb56c7e2b7b5
+raw root/timg/OnlineSmall.tpl e1ada70f129d62ac.bin e1ada70f129d62ac
+raw root/timg/OnlineSmallLine.tpl 7d874e37bca6d525.bin 7d874e37bca6d525
+raw root/timg/OnlineSmallSh.tpl 1931777b681aadba.bin 1931777b681aadba
+raw root/timg/OnlineRow.tpl e9f0e001bb967b8f.bin e9f0e001bb967b8f
+raw root/timg/OnlineRowLine.tpl 21bf0f8ac9309396.bin 21bf0f8ac9309396
+raw root/timg/OnlineRowSh.tpl 0640aca58bc2c4eb.bin 0640aca58bc2c4eb
+raw root/timg/OnlinePlayer.tpl d956e4572a520f7f.bin d956e4572a520f7f
+raw root/timg/OnlinePlayerSh.tpl 0640aca58bc2c4eb.bin 0640aca58bc2c4eb
+raw root/timg/OnlineOpen.tpl 38a5ebf9f89c198d.bin 38a5ebf9f89c198d
+raw root/timg/OnlineKey.tpl 6fd952cff0c272de.bin 6fd952cff0c272de
+raw root/timg/OnlineKeyLine.tpl 48acce15b58a6ae3.bin 48acce15b58a6ae3
+raw root/timg/OnlineKeySh.tpl c6fb86fc699a0adb.bin c6fb86fc699a0adb
+raw root/timg/OnlineCard.tpl 56d29a83566efc42.bin 56d29a83566efc42
+raw root/timg/OnlineCardSh.tpl c1653f9d77a5a3ed.bin c1653f9d77a5a3ed
+raw root/timg/OnlineHelp.tpl ac5389f2cac0abc4.bin ac5389f2cac0abc4
+raw root/timg/OnlineP1.tpl 18ee118c91f30634.bin 18ee118c91f30634
+raw root/timg/OnlineP2.tpl 217c285d94541105.bin 217c285d94541105
+raw root/timg/OnlineP3.tpl 7a521ea7a17af66f.bin 7a521ea7a17af66f
+raw root/timg/OnlineP4.tpl 6910f4fae8c10800.bin 6910f4fae8c10800
+raw root/timg/OnlineArrow.tpl 16dd74dc2015475f.bin 16dd74dc2015475f
+raw root/timg/OnlineMainLine.tpl 62b1096c3f759c68.bin 62b1096c3f759c68
+raw root/timg/ModeSelectOnlinePinkStButton.tpl 68b27aa60c02c8da.bin 68b27aa60c02c8da
+raw root/timg/GModeSelectOnlinePinkStButton.tpl 48dbe5258ec60963.bin 48dbe5258ec60963
+raw root/timg/ModeSelectOnlinePinkStNoButton.tpl 3100e034d1195b3f.bin 3100e034d1195b3f
 archive lyt/titlemenunew/Main.US_SPA.arc.cmp
 delta root/anim/Online_CompUnlock.brlan root/anim/Option_CompUnlock.brlan 00d7386ef35eaeab.bin f31009b95212cc93
 delta root/anim/Online_Decide.brlan root/anim/Option_Decide.brlan af10b539ce0495a8.bin 29cf8447355e3420
 delta root/anim/Online_Disable.brlan root/anim/Option_Disable.brlan 43480248fc3d4176.bin e00ec6c3deb1781a
 delta root/anim/Online_Enable.brlan root/anim/Option_Enable.brlan af54c739ce3e810a.bin 09e928957b80c82f
 delta root/anim/Online_Unlock.brlan root/anim/Option_Unlock.brlan 91a1ae7bb8086d99.bin 9c1a3cd1a6f25f3e
-delta root/anim/OnlinePage_CompUnlock.brlan root/anim/Option_CompUnlock.brlan 00d7386ef35eaeab.bin f31009b95212cc93
-delta root/anim/OnlinePage_Decide.brlan root/anim/Option_Decide.brlan af10b539ce0495a8.bin 29cf8447355e3420
-delta root/anim/OnlinePage_Disable.brlan root/anim/Option_Disable.brlan 43480248fc3d4176.bin e00ec6c3deb1781a
-delta root/anim/OnlinePage_Enable.brlan root/anim/Option_Enable.brlan af54c739ce3e810a.bin 09e928957b80c82f
-delta root/anim/OnlinePage_Unlock.brlan root/anim/Option_Unlock.brlan 91a1ae7bb8086d99.bin 9c1a3cd1a6f25f3e
-delta root/anim/OnlineWide_CompUnlock.brlan root/anim/Option_CompUnlock.brlan 00d7386ef35eaeab.bin f31009b95212cc93
-delta root/anim/OnlineWide_Decide.brlan root/anim/Option_Decide.brlan af10b539ce0495a8.bin 29cf8447355e3420
-delta root/anim/OnlineWide_Disable.brlan root/anim/Option_Disable.brlan 43480248fc3d4176.bin e00ec6c3deb1781a
-delta root/anim/OnlineWide_Enable.brlan root/anim/Option_Enable.brlan af54c739ce3e810a.bin 09e928957b80c82f
-delta root/anim/OnlineWide_Unlock.brlan root/anim/Option_Unlock.brlan 91a1ae7bb8086d99.bin 9c1a3cd1a6f25f3e
+delta root/blyt/Online.brlyt root/blyt/Option.brlyt 1053dc2993bb62e4.bin 3a7289ae2fb3f97e
+raw root/blyt/OnlineMenu.brlyt a962720bd55ad4dc.bin a962720bd55ad4dc
+raw root/blyt/OnlineCode.brlyt 94ba3ba1d0c04be2.bin 94ba3ba1d0c04be2
+raw root/blyt/OnlineRoom.brlyt 35ad9f865cd8c6da.bin 35ad9f865cd8c6da
+raw root/blyt/OnlineLine.brlyt 62e4fb0c4bdcc7fc.bin 62e4fb0c4bdcc7fc
 delta root/blyt/OnlineDisc.brlyt root/blyt/FrameIcon.brlyt 6fc757191f4effec.bin 5ffbed1ea9926586
-delta root/blyt/Online.brlyt root/blyt/Option.brlyt 95d9c71a770dba2e.bin 96a736c0d93606fb
-delta root/blyt/OnlineKirby1.brlyt root/blyt/KirbyIcon.brlyt 042eb01a42d25790.bin ff694fcb495e483d
-delta root/blyt/OnlineKirby2.brlyt root/blyt/KirbyIcon.brlyt 54e71cf53b916aef.bin 4d16770c7feb3a22
-delta root/blyt/OnlineKirby3.brlyt root/blyt/KirbyIcon.brlyt 866c95304807ccae.bin 8686ab4029cdcb13
-delta root/blyt/OnlineKirby4.brlyt root/blyt/KirbyIcon.brlyt 23663907f542fb1d.bin f57088167ebc2318
-delta root/blyt/OnlinePage.brlyt root/blyt/Option.brlyt b83461c4764875ac.bin afb4123aaa0a3aa1
-delta root/blyt/OnlineWide.brlyt root/blyt/Option.brlyt f5e950ad4a42b01a.bin 6bf0af65f32883ab
-raw root/timg/GModeSelectOnlinePinkStButton.tpl 3e1cd50a449272dd.bin 3e1cd50a449272dd
+font root/font/OnlineHelp.brfnt font/jp/StaffCredits.brfnt 2 e19ad7ca75ecfef8
 delta root/timg/OnlineDiscIcon.tpl root/timg/ModeSelectIcon.tpl 85a00131b8cdc6df.bin fb075aa44ce93ed7
-raw root/timg/ModeSelectOnlinePinkStButton.tpl b32911b592f69242.bin b32911b592f69242
-raw root/timg/ModeSelectOnlinePinkStNoButton.tpl 6f0fbe81be00d819.bin 6f0fbe81be00d819
-copy root/timg/OnlineKirbyP1.tpl lyt/arena/Main.US_ENG.arc.cmp root/timg/KirbyIcon.tpl 7fdf60722fb1ae20
-copy root/timg/OnlineKirbyP2.tpl lyt/arena/Main.US_ENG.arc.cmp root/timg/KirbyYellowIcon.tpl 6dbf9b120cabc354
-copy root/timg/OnlineKirbyP3.tpl lyt/arena/Main.US_ENG.arc.cmp root/timg/KirbyRedIcon.tpl 6d99aeb434c0d220
-copy root/timg/OnlineKirbyP4.tpl lyt/arena/Main.US_ENG.arc.cmp root/timg/KirbyGreenIcon.tpl bfd71681bc614709
-archive lyt/titlemenunew/Main.arc.cmp
-delta root/anim/Online_CompUnlock.brlan root/anim/Option_CompUnlock.brlan 0085ba6ef3198169.bin 221a8a53290176b6
-delta root/anim/Online_Decide.brlan root/anim/Option_Decide.brlan af2c6839ce1c8d89.bin 0100421cf5bc92f4
-delta root/anim/Online_Disable.brlan root/anim/Option_Disable.brlan 432c8048fc259cd8.bin 72528c9632ee3b47
-delta root/anim/Online_Enable.brlan root/anim/Option_Enable.brlan af39c139ce27af20.bin 23bf399228cb8589
-delta root/anim/Online_Unlock.brlan root/anim/Option_Unlock.brlan 9186ac7bb7f1a27b.bin 33471190a23328d8
-delta root/anim/OnlinePage_CompUnlock.brlan root/anim/Option_CompUnlock.brlan 0085ba6ef3198169.bin 221a8a53290176b6
-delta root/anim/OnlinePage_Decide.brlan root/anim/Option_Decide.brlan af2c6839ce1c8d89.bin 0100421cf5bc92f4
-delta root/anim/OnlinePage_Disable.brlan root/anim/Option_Disable.brlan 432c8048fc259cd8.bin 72528c9632ee3b47
-delta root/anim/OnlinePage_Enable.brlan root/anim/Option_Enable.brlan af39c139ce27af20.bin 23bf399228cb8589
-delta root/anim/OnlinePage_Unlock.brlan root/anim/Option_Unlock.brlan 9186ac7bb7f1a27b.bin 33471190a23328d8
-delta root/anim/OnlineWide_CompUnlock.brlan root/anim/Option_CompUnlock.brlan 0085ba6ef3198169.bin 221a8a53290176b6
-delta root/anim/OnlineWide_Decide.brlan root/anim/Option_Decide.brlan af2c6839ce1c8d89.bin 0100421cf5bc92f4
-delta root/anim/OnlineWide_Disable.brlan root/anim/Option_Disable.brlan 432c8048fc259cd8.bin 72528c9632ee3b47
-delta root/anim/OnlineWide_Enable.brlan root/anim/Option_Enable.brlan af39c139ce27af20.bin 23bf399228cb8589
-delta root/anim/OnlineWide_Unlock.brlan root/anim/Option_Unlock.brlan 9186ac7bb7f1a27b.bin 33471190a23328d8
-delta root/blyt/OnlineDisc.brlyt root/blyt/FrameIcon.brlyt 6fc757191f4effec.bin 5ffbed1ea9926586
-delta root/blyt/Online.brlyt root/blyt/Option.brlyt 95d9c71a770dba2e.bin e7f678a2111bc8f1
-delta root/blyt/OnlineKirby1.brlyt root/blyt/KirbyIcon.brlyt 042eb01a42d25790.bin ff694fcb495e483d
-delta root/blyt/OnlineKirby2.brlyt root/blyt/KirbyIcon.brlyt 54e71cf53b916aef.bin 4d16770c7feb3a22
-delta root/blyt/OnlineKirby3.brlyt root/blyt/KirbyIcon.brlyt 866c95304807ccae.bin 8686ab4029cdcb13
-delta root/blyt/OnlineKirby4.brlyt root/blyt/KirbyIcon.brlyt 23663907f542fb1d.bin f57088167ebc2318
-delta root/blyt/OnlinePage.brlyt root/blyt/Option.brlyt 1f88abaa2b4c2b76.bin 458435579c35d826
-delta root/blyt/OnlineWide.brlyt root/blyt/Option.brlyt fc84a17d0e9d88fb.bin c1bee43e51fc4c70
-raw root/timg/GModeSelectOnlinePinkStButton.tpl 3e1cd50a449272dd.bin 3e1cd50a449272dd
-delta root/timg/OnlineDiscIcon.tpl root/timg/ModeSelectIcon.tpl 85a00131b8cdc6df.bin fb075aa44ce93ed7
-raw root/timg/ModeSelectOnlinePinkStButton.tpl b32911b592f69242.bin b32911b592f69242
-raw root/timg/ModeSelectOnlinePinkStNoButton.tpl 6f0fbe81be00d819.bin 6f0fbe81be00d819
-copy root/timg/OnlineKirbyP1.tpl lyt/arena/Main.US_ENG.arc.cmp root/timg/KirbyIcon.tpl 7fdf60722fb1ae20
-copy root/timg/OnlineKirbyP2.tpl lyt/arena/Main.US_ENG.arc.cmp root/timg/KirbyYellowIcon.tpl 6dbf9b120cabc354
-copy root/timg/OnlineKirbyP3.tpl lyt/arena/Main.US_ENG.arc.cmp root/timg/KirbyRedIcon.tpl 6d99aeb434c0d220
-copy root/timg/OnlineKirbyP4.tpl lyt/arena/Main.US_ENG.arc.cmp root/timg/KirbyGreenIcon.tpl bfd71681bc614709
+raw root/timg/OnlineMode.tpl de3b46de7c0347d0.bin de3b46de7c0347d0
+raw root/timg/OnlineModeLine.tpl 833881fecc42ca31.bin 833881fecc42ca31
+raw root/timg/OnlineModeSh.tpl fd3d4b6075007c12.bin fd3d4b6075007c12
+raw root/timg/OnlineHost.tpl f1f2964f24814fe7.bin f1f2964f24814fe7
+raw root/timg/OnlineHostLine.tpl 718368058eb7216d.bin 718368058eb7216d
+raw root/timg/OnlineHostSh.tpl d2dcdb56c7e2b7b5.bin d2dcdb56c7e2b7b5
+raw root/timg/OnlineSmall.tpl e1ada70f129d62ac.bin e1ada70f129d62ac
+raw root/timg/OnlineSmallLine.tpl 7d874e37bca6d525.bin 7d874e37bca6d525
+raw root/timg/OnlineSmallSh.tpl 1931777b681aadba.bin 1931777b681aadba
+raw root/timg/OnlineRow.tpl e9f0e001bb967b8f.bin e9f0e001bb967b8f
+raw root/timg/OnlineRowLine.tpl 21bf0f8ac9309396.bin 21bf0f8ac9309396
+raw root/timg/OnlineRowSh.tpl 0640aca58bc2c4eb.bin 0640aca58bc2c4eb
+raw root/timg/OnlinePlayer.tpl d956e4572a520f7f.bin d956e4572a520f7f
+raw root/timg/OnlinePlayerSh.tpl 0640aca58bc2c4eb.bin 0640aca58bc2c4eb
+raw root/timg/OnlineOpen.tpl 38a5ebf9f89c198d.bin 38a5ebf9f89c198d
+raw root/timg/OnlineKey.tpl 6fd952cff0c272de.bin 6fd952cff0c272de
+raw root/timg/OnlineKeyLine.tpl 48acce15b58a6ae3.bin 48acce15b58a6ae3
+raw root/timg/OnlineKeySh.tpl c6fb86fc699a0adb.bin c6fb86fc699a0adb
+raw root/timg/OnlineCard.tpl 56d29a83566efc42.bin 56d29a83566efc42
+raw root/timg/OnlineCardSh.tpl c1653f9d77a5a3ed.bin c1653f9d77a5a3ed
+raw root/timg/OnlineHelp.tpl ac5389f2cac0abc4.bin ac5389f2cac0abc4
+raw root/timg/OnlineP1.tpl 18ee118c91f30634.bin 18ee118c91f30634
+raw root/timg/OnlineP2.tpl 217c285d94541105.bin 217c285d94541105
+raw root/timg/OnlineP3.tpl 7a521ea7a17af66f.bin 7a521ea7a17af66f
+raw root/timg/OnlineP4.tpl 6910f4fae8c10800.bin 6910f4fae8c10800
+raw root/timg/OnlineArrow.tpl 16dd74dc2015475f.bin 16dd74dc2015475f
+raw root/timg/OnlineMainLine.tpl 62b1096c3f759c68.bin 62b1096c3f759c68
+raw root/timg/ModeSelectOnlinePinkStButton.tpl 68b27aa60c02c8da.bin 68b27aa60c02c8da
+raw root/timg/GModeSelectOnlinePinkStButton.tpl 48dbe5258ec60963.bin 48dbe5258ec60963
+raw root/timg/ModeSelectOnlinePinkStNoButton.tpl 3100e034d1195b3f.bin 3100e034d1195b3f
 file msg/US_English/Common.msbt 94ad6cae5fc9702c.bin 70114b09818b237c
