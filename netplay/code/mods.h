@@ -16,6 +16,8 @@ struct ModRef {
 };
 
 std::vector<ModRef> ParseMods(const std::string& text);
+// everything a yes was for: name, files, code or not
+std::string ModKey(const ModRef& mod);
 std::string ModText(const std::vector<ModRef>& mods);
 
 void ModsInit(const std::string& root);
@@ -32,3 +34,5 @@ bool TrustedMod(const ModRef& mod);
 std::vector<uint8_t> PackMod(const ModRef& mod);
 // checks paths and digest, false = nothing left on disk
 bool UnpackMod(const std::vector<uint8_t>& blob, const ModRef& mod, const std::string& folder);
+// files in folder/id are still the ones from the list
+bool CheckMod(const ModRef& mod, const std::string& folder);

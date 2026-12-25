@@ -39,6 +39,7 @@ void LobbyErrorRelaunch(bool showLater);
 void LobbyOnExit();
 #include "lobby.h"
 #include "netplay_api.h"
+#include "seal.h"
 #include "turn.h"
 #include <vector>
 
@@ -77,6 +78,7 @@ std::array<uint32_t, 8> Unset()
 struct Peer {
     sockaddr_storage addr{};
     SockLen addrLen = 0;
+    PairKey key{};
     // next frame needed from them
     uint32_t have = 0;
     // next frame they need from us
@@ -92,6 +94,8 @@ struct State {
     int sock = -1;
     uint32_t slot = 0;
     uint32_t players = 0;
+    // every packet signed
+    bool keyed = false;
     uint32_t delay = 3;
     uint32_t frame = 0;
     std::array<Peer, kSlots> peers{};
@@ -212,6 +216,17 @@ uint16_t PortOf(const sockaddr_storage& a)
     return ntohs(reinterpret_cast<const sockaddr_in&>(a).sin_port);
 }
 
+bool SameAddr(const sockaddr_storage& a, const sockaddr_storage& b)
+{
+    if (a.ss_family != b.ss_family || PortOf(a) != PortOf(b)) {
+        return false;
+    }
+    if (a.ss_family == AF_INET6) {
+        return std::memcmp(&reinterpret_cast<const sockaddr_in6&>(a).sin6_addr, &reinterpret_cast<const sockaddr_in6&>(b).sin6_addr, 16) == 0;
+    }
+    return reinterpret_cast<const sockaddr_in&>(a).sin_addr.s_addr == reinterpret_cast<const sockaddr_in&>(b).sin_addr.s_addr;
+}
+
 std::string Trim(const std::string& s)
 {
     const size_t a = s.find_first_not_of(" \t\r\n\"");
@@ -291,6 +306,21 @@ bool Configure(const char* root)
             return false;
         }
     }
+    // set by the lobby, peers typed into netplay.txt have none
+    const char* keys = std::getenv("DREAMBOUND_NET_KEYS");
+    if (keys && *keys) {
+        const auto each = Split(keys);
+        for (uint32_t i = 0; i < g.players; ++i) {
+            g.peers[i].key = i < each.size() ? KeyFrom(each[i]) : PairKey{};
+            if (i != g.slot && !HasKey(g.peers[i].key)) {
+                Log("no key for peer %u, off", i + 1);
+                return false;
+            }
+        }
+        g.keyed = true;
+    } else {
+        Log("peers without keys, only their set addresses count");
+    }
     return true;
 }
 
@@ -358,6 +388,9 @@ void SendTo(uint32_t p, bool bye = false)
         uint8_t buf[kInputBytes];
         PutInput(buf, me.inputs[f % kRing]);
         b.insert(b.end(), buf, buf + kInputBytes);
+    }
+    if (g.keyed) {
+        Seal(b, peer.key, kSealMatch, g.slot);
     }
     if (peer.addr.ss_family == AF_INET && ViaTurn(reinterpret_cast<const sockaddr_in&>(peer.addr))) {
         TurnSend(g.sock, reinterpret_cast<const sockaddr_in&>(peer.addr), b.data(), b.size());
@@ -433,7 +466,14 @@ void Receive()
         }
         const uint32_t p = buf[5];
         const uint32_t count = buf[6];
-        if (p >= g.players || p == g.slot || static_cast<size_t>(n) < kHeader + count * kInputBytes) {
+        if (p >= g.players || p == g.slot) {
+            continue;
+        }
+        size_t size = static_cast<size_t>(n);
+        if (g.keyed ? !Unseal(buf, size, g.peers[p].key, kSealMatch, p) : !SameAddr(from, g.peers[p].addr)) {
+            continue;
+        }
+        if (size < kHeader + count * kInputBytes) {
             continue;
         }
         if (buf[7] & kFlagBye) {
@@ -452,7 +492,8 @@ void Receive()
             Log("connected to p%u", p + 1);
         }
         const uint32_t first = Get32(buf + 8);
-        peer.acked = std::max(peer.acked, Get32(buf + 12));
+        // never past what we have
+        peer.acked = std::max(peer.acked, std::min(Get32(buf + 12), g.peers[g.slot].have));
         const uint32_t win = Get32(buf + 16);
         if (win != UINT32_MAX) {
             peer.hashWindow[win % 8] = win;
