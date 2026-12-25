@@ -34,7 +34,7 @@ using SockLen = socklen_t;
 
 void MenuInstall();
 void PatchFiles(const char* root);
-void LobbyInit(const char* root);
+void LobbyInit(const char* root, const char* version);
 void LobbyErrorRelaunch(bool showLater);
 void LobbyOnExit();
 #include "lobby.h"
@@ -861,7 +861,7 @@ extern "C" WC_MOD_EXPORT int wc_mod_init(const WcModApi* modApi, const WcModInfo
         return 1;
     }
     PatchFiles(info->root);
-    LobbyInit(info->root);
+    LobbyInit(info->root, info->version);
     api->export_fn(info, "netplay.info", reinterpret_cast<void*>(&NetplayInfoExport));
     MenuInstall();
 #ifdef _WIN32

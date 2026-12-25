@@ -1,7 +1,8 @@
 // online button + online page on the main menu
 // button: 4th scn::titlemenunew::Option, layout "Online", hung off unused GourmetN
 // borrows cursor item 16 (delete file) while focused, game cursor hidden, own outline
-// page: layouts OnlineMenu / OnlineCode / OnlineRoom on the same parent, shown and moved from here
+// page: layouts OnlineMenu / OnlineCode / OnlineRoom, shown and moved from here
+// popups OnlineWarn (red) / OnlineAsk, over header and footer
 // the game keeps 18 text panes a layout, more and it writes past its list
 // art by cast, layouts and textures from patch/ and textures/
 
@@ -76,6 +77,10 @@ constexpr uint32_t kPaneSetAlpha = 0x801B9A98; // (this, u8)
 constexpr uint32_t kPanelDisappear = 0x80668A88;
 constexpr uint32_t kFrameUpSetText = 0x806675C8;
 constexpr uint32_t kFramesBack = 0x806662B4;
+// pane of the frames by name, the game hangs its popup on this one
+constexpr uint32_t kFramesPane = 0x8066541C; // (out, frames, name)
+constexpr uint32_t kFramesInScene = 940;
+constexpr uint32_t kPopupPaneName = 0x102C;   // off r13
 constexpr uint32_t kWiiButtonHide = 0x801B57D0;
 constexpr uint32_t kFileSelectBgm = 0x80670C18;
 constexpr uint32_t kSceneCancelSequence = 0x8066DD78;
@@ -143,7 +148,7 @@ struct Scratch {
     uint32_t sSound = 0;
     uint32_t sOption = 0;
     uint32_t sOnline = 0;
-    uint32_t sPages[3] = {};
+    uint32_t sPages[5] = {};
     uint32_t sOnlineLine = 0;
     uint32_t sArchive = 0; // "titlemenunew/Main"
     uint32_t sModeBase = 0;
@@ -155,6 +160,7 @@ struct Scratch {
     uint32_t wRestart = 0;
     uint32_t wError = 0;
     uint32_t wVersion = 0;
+    uint32_t wMods = 0;
     uint32_t sTopN = 0;
     uint32_t sTransN = 0;
     uint32_t sModeN = 0;
@@ -168,11 +174,13 @@ Scratch s;
 enum class View { Menu, List, Code, Room };
 
 struct Page {
-    // menu + lists, code entry, room
-    uint32_t layouts[3] = {};
+    // menu + lists, code entry, room, red question, plain question
+    uint32_t layouts[5] = {};
     // 2nd ModeSelectBase, only for its blue circle
     uint32_t base = 0;
     bool ready = false;
+    // questions are on the popup layer
+    bool asksUp = false;
     bool open = false;
     View view = View::Menu;
     uint32_t sel = 0;
@@ -182,6 +190,12 @@ struct Page {
     uint32_t top = 0;
     uint32_t code[4] = {};
     bool badCode = false;
+    // question popup, 0 = none
+    uint32_t ask = 0;
+    bool askDanger = false;
+    bool askYes = false;
+    int askIn = 0;
+    int askWait = 0;
     // button with the outline, its clock, press countdown
     std::string cursor;
     uint32_t pulse = 0;
@@ -211,7 +225,7 @@ uint32_t g_frameIcon = 0;
 bool g_cancel = false;
 uint32_t g_pageScene = 0;
 // host restart prompt, a lost connection, or a room on another version
-enum class Popup { None, HostStart, Error, Version };
+enum class Popup { None, HostStart, Error, Version, CodeMods };
 Popup g_popup = Popup::None;
 uint32_t g_popupScene = 0;
 // back from a dropped session, show once the main menu is up
@@ -314,6 +328,8 @@ bool EnsureScratch(WcCpu* cpu)
     str(s.sPages[0], "OnlineMenu");
     str(s.sPages[1], "OnlineCode");
     str(s.sPages[2], "OnlineRoom");
+    str(s.sPages[3], "OnlineWarn");
+    str(s.sPages[4], "OnlineAsk");
     str(s.sOnlineLine, "OnlineLine");
     str(s.sArchive, "titlemenunew/Main");
     str(s.sModeBase, "ModeSelectBase");
@@ -323,7 +339,8 @@ bool EnsureScratch(WcCpu* cpu)
     wide(s.wOnline, "Online");
     wide(s.wRestart, "The game must be restarted\nto start Online mode.");
     wide(s.wError, "A communication error\nhas occurred.");
-    wide(s.wVersion, "This room uses a different\nversion of Netplay.");
+    wide(s.wVersion, "This room uses a different\nversion. Please update.");
+    wide(s.wMods, "Code mods are on. They can\nVERY EASILY desync the game\nand likely aren't tested.");
     str(s.sTopN, "TopN");
     str(s.sTransN, "TransN");
     str(s.sModeN, "ModeN");
@@ -397,6 +414,9 @@ uint32_t LayoutOf(const std::string& pane)
     auto starts = [&](const char* p) { return pane.rfind(p, 0) == 0; };
     if (starts("Key") || starts("Code") || starts("Arrow") || starts("CJoin")) {
         return g_page.layouts[1];
+    }
+    if (starts("Ask")) {
+        return g_page.layouts[g_page.askDanger ? 3 : 4];
     }
     return g_page.layouts[starts("Seat") || starts("RoomN") || starts("Act") ? 2 : 0];
 }
@@ -499,13 +519,15 @@ void BuildPage(WcCpu* cpu, uint32_t alloc, uint32_t parent)
         SetRootVisible(cpu, g_page.base, false);
     }
     g_page.ready = true;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 5; ++i) {
         g_page.layouts[i] = MakeLayout(cpu, alloc, s.sPages[i]);
         if (!g_page.layouts[i]) {
             g_page.ready = false;
             continue;
         }
-        Call(cpu, kLayoutSetParent, {g_page.layouts[i], parent});
+        if (i < 3) {
+            Call(cpu, kLayoutSetParent, {g_page.layouts[i], parent});
+        }
         SetRootVisible(cpu, g_page.layouts[i], false);
     }
     // outline of the main menu button, scales with it
@@ -721,6 +743,9 @@ std::string StatusText()
         if (LobbyReady() < LobbyPlayers()) {
             return "Connecting";
         }
+        if (LobbyModPercent() >= 0) {
+            return "Mods " + std::to_string(LobbyModPercent()) + "%";
+        }
         // banner wraps past 12 characters
         return "Room " + LobbyCode();
     default:
@@ -740,7 +765,7 @@ void OpenPopup(WcCpu* cpu, uint32_t scene, Popup kind)
     Call(cpu, kPaneHide, {s.pane});
     Drop(cpu, s.pane);
     Call(cpu, kLayoutPane, {s.pane, msg, kStrConfirmText});
-    Call(cpu, kPaneSetText, {s.pane, kind == Popup::Error ? s.wError : kind == Popup::Version ? s.wVersion : s.wRestart});
+    Call(cpu, kPaneSetText, {s.pane, kind == Popup::Error ? s.wError : kind == Popup::Version ? s.wVersion : kind == Popup::CodeMods ? s.wMods : s.wRestart});
     Drop(cpu, s.pane);
     Call(cpu, kLayoutRoot, {s.pane, msg});
     Call(cpu, kPaneShow, {s.pane});
@@ -749,7 +774,7 @@ void OpenPopup(WcCpu* cpu, uint32_t scene, Popup kind)
     Call(cpu, kWiiButtonBlink, {msg + kUnlockButton});
     g_api->write32(msg + kUnlockState, 1);
     g_popup = kind;
-    MenuLog(kind == Popup::Error ? "error window up" : kind == Popup::Version ? "version warning up" : "restart prompt up");
+    MenuLog(kind == Popup::Error ? "error window up" : kind == Popup::Version ? "version warning up" : kind == Popup::CodeMods ? "code mod warning up" : "restart prompt up");
 }
 
 // same as the close press, no action
@@ -815,6 +840,10 @@ void LobbyTick(WcCpu* cpu)
         MenuLog("room is on another version");
         DropPopup(cpu);
         OpenPopup(cpu, g_pageScene, Popup::Version);
+    }
+    if (note == LobbyNote::CodeMods) {
+        DropPopup(cpu);
+        OpenPopup(cpu, g_pageScene, Popup::CodeMods);
     }
     const LobbyPhase phase = LobbyCurrentPhase();
     if (phase == LobbyPhase::InRoom && g_page.view != View::Room) {
@@ -922,6 +951,9 @@ bool NoRooms()
 // button under the cursor, empty for none
 std::string Picked()
 {
+    if (g_page.ask) {
+        return g_page.askYes ? "AskYes" : "AskNo";
+    }
     switch (g_page.view) {
     case View::Menu:
         return g_page.sel == 0 ? "Host" : "Join";
@@ -989,6 +1021,57 @@ void FadeScreens(WcCpu* cpu, float x)
     }
 }
 
+constexpr int kAskFrames = 10;
+constexpr int kAskYesWait = 300;
+
+// be as blunt as possible to prevent people from fucking themselves over
+void AskTick(WcCpu* cpu)
+{
+    const LobbyAsk* ask = g_popup == Popup::None ? LobbyQuestion() : nullptr;
+    const uint32_t want = ask ? ask->serial : 0;
+    if (want != g_page.ask) {
+        if (g_page.ask) {
+            Show(cpu, "AskN", false);
+            Show(cpu, "AskBG", false);
+            // outline off before the layout switches
+            const std::string old = g_page.askYes ? "AskYes" : "AskNo";
+            SetPaneAlpha(cpu, LayoutOf(old), old + "L", 0.0f);
+            g_page.cursor.clear();
+        }
+        for (auto it = g_page.text.begin(); it != g_page.text.end();) {
+            it = it->first.rfind("Ask", 0) == 0 ? g_page.text.erase(it) : std::next(it);
+        }
+        for (auto it = g_page.shown.begin(); it != g_page.shown.end();) {
+            it = it->first.rfind("Ask", 0) == 0 ? g_page.shown.erase(it) : std::next(it);
+        }
+        g_page.ask = want;
+        g_page.askYes = false;
+        g_page.askIn = 0;
+        if (ask) {
+            g_page.askDanger = ask->danger;
+            g_page.askWait = ask->danger ? kAskYesWait : 0;
+            FadeIn(cpu, "AskN", 0.0f);
+            Show(cpu, "AskBG", true);
+            Show(cpu, "AskN", true);
+            Text(cpu, "AskT", ask->title);
+            for (size_t i = 0; i < 6; ++i) {
+                Text(cpu, "AskL" + std::to_string(i), i < ask->lines.size() ? ask->lines[i] : "");
+            }
+            Text(cpu, "AskNoT", ask->no);
+            MenuLog(ask->danger ? "code mod question up" : "question up");
+        }
+    }
+    if (!ask) {
+        return;
+    }
+    if (g_page.askIn < kAskFrames) {
+        FadeIn(cpu, "AskN", static_cast<float>(++g_page.askIn) / kAskFrames);
+    }
+    g_page.askWait = std::max(0, g_page.askWait - 1);
+    const int left = (g_page.askWait + 59) / 60;
+    Text(cpu, "AskYesT", left ? ask->yes + " (" + std::to_string(left) + ")" : ask->yes);
+}
+
 void PageTick(WcCpu* cpu)
 {
     if (g_line) {
@@ -1023,6 +1106,7 @@ void PageTick(WcCpu* cpu)
     } else if (g_page.blink < kInFrames) {
         FadeIn(cpu, "ListN", static_cast<float>(++g_page.blink) / kInFrames);
     }
+    AskTick(cpu);
     CursorTick(cpu);
 }
 
@@ -1153,6 +1237,15 @@ void OpenPage(WcCpu* cpu, uint32_t scene)
     Call(cpu, kPanelDisappear, {g_panel, 0});
     Call(cpu, kFrameUpSetText, {scene + kFrameUpInScene, s.wOnline});
     g_self = false;
+    // after the game's own popup, over header and footer
+    if (!g_page.asksUp) {
+        g_page.asksUp = true;
+        for (int i = 3; i < 5; ++i) {
+            Call(cpu, kFramesPane, {s.pane, scene + kFramesInScene, g_api->gpr_get(cpu, 13) + kPopupPaneName});
+            Call(cpu, kLayoutSetParent, {g_page.layouts[i], s.pane});
+            Drop(cpu, s.pane);
+        }
+    }
     SetPageAlpha(cpu, 1.0f);
     SetPageVisible(cpu, true);
     if (g_page.base) {
@@ -1197,6 +1290,14 @@ int PageMove(WcCpu* cpu, uint32_t dir)
     // nothing to move while a room opens
     const LobbyPhase phase = LobbyCurrentPhase();
     if (phase == LobbyPhase::Hosting || phase == LobbyPhase::Searching) {
+        return 0;
+    }
+    if (g_page.ask) {
+        const bool yes = dir == kRight ? true : dir == kLeft ? false : g_page.askYes;
+        if (yes != g_page.askYes) {
+            g_page.askYes = yes;
+            MoveSound(cpu);
+        }
         return 0;
     }
     const uint32_t sel = g_page.sel;
@@ -1248,6 +1349,14 @@ bool PageDecide(WcCpu* cpu)
         return false;
     }
     const std::string at = Picked();
+    if (at == "AskNo" || at == "AskYes") {
+        // too early for a yes, mashing doesn't count
+        if (g_page.askIn < kAskFrames || (g_page.askYes && g_page.askWait)) {
+            return false;
+        }
+        LobbyAnswer(g_page.askYes);
+        return true;
+    }
     if (at == "Host" || at == "NHost") {
         return LobbyHost();
     }
@@ -1290,11 +1399,18 @@ bool PageDecide(WcCpu* cpu)
         OpenPopup(cpu, g_pickScene, Popup::HostStart);
         return true;
     }
+    if (g_page.view == View::Room) {
+        return LobbyAskAgain();
+    }
     return false;
 }
 
 void PageCancel(WcCpu* cpu)
 {
+    if (g_page.ask) {
+        LobbyAnswer(false);
+        return;
+    }
     const LobbyPhase phase = LobbyCurrentPhase();
     if (phase == LobbyPhase::Searching) {
         // call off the join, stay here

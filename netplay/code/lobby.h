@@ -5,7 +5,7 @@
 #include <vector>
 
 enum class LobbyPhase { Idle, Hosting, Browsing, Searching, InRoom };
-enum class LobbyNote { None, HostLeft, Lost, JoinFailed, OtherVersion };
+enum class LobbyNote { None, HostLeft, Lost, JoinFailed, OtherVersion, CodeMods };
 
 struct LobbyRoom {
     uint32_t code = 0;
@@ -14,7 +14,22 @@ struct LobbyRoom {
     std::string name;
 };
 
-void LobbyInit(const char* root);
+// question for this player, no is the default
+struct LobbyAsk {
+    bool danger = false;
+    std::string title;
+    std::vector<std::string> lines;
+    std::string no;
+    std::string yes;
+    uint32_t serial = 0;
+};
+
+const LobbyAsk* LobbyQuestion();
+void LobbyAnswer(bool yes);
+bool LobbyAskAgain();
+// download of the host's mods, -1 = none running
+int LobbyModPercent();
+void LobbyInit(const char* root, const char* version);
 bool LobbyHost();
 // list rooms until one is picked
 bool LobbyBrowse();

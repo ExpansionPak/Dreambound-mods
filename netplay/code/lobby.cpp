@@ -2,6 +2,8 @@
 // matchmaker: "DBMM" v1 udp, address from netplay.txt
 
 #include "lobby.h"
+#include "mods.h"
+#include "wc_mod_api.h"
 
 std::string JoinNames();
 
@@ -15,6 +17,8 @@ std::string JoinNames();
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -49,6 +53,7 @@ static void UnsetEnv(const char* name) { unsetenv(name); }
 #endif
 
 void MenuLog(const char* fmt, ...);
+extern const WcModApi* g_api;
 
 namespace fs = std::filesystem;
 
@@ -79,9 +84,20 @@ constexpr uint32_t kChunk = 0x56534244; // DBSV
 constexpr uint32_t kChunkAck = 0x41534244; // DBSA
 constexpr uint32_t kChunkSize = 1024;
 constexpr uint32_t kWindow = 16;
+// longest mod list in a hello
+constexpr size_t kModsMax = 1000;
+// mod download, guest asks for a window, host answers
+constexpr uint32_t kModAsk = 0x514d4244;  // DBMQ
+constexpr uint32_t kModData = 0x444d4244; // DBMD
+constexpr uint32_t kModChunk = 1024;
+constexpr uint32_t kModWindow = 48;
+constexpr uint32_t kModMax = 80u << 20;
+// host answers one guest at most this often, ~12 MB/s
+constexpr auto kModPace = std::chrono::milliseconds(4);
+constexpr auto kModRetry = std::chrono::milliseconds(150);
 
 // bump when lockstep, save sync or the menu archives change
-constexpr uint32_t kBuild = 3;
+constexpr uint32_t kBuild = 4;
 
 constexpr auto kKeepalive = std::chrono::milliseconds(2000);
 constexpr auto kPunchEvery = std::chrono::milliseconds(200);
@@ -95,6 +111,8 @@ constexpr size_t kNameMax = 20;
 // hello flags
 constexpr uint8_t kHelloLocked = 1;
 constexpr uint8_t kHelloBye = 2;
+// guest turned the code mods down
+constexpr uint8_t kHelloNoCode = 4;
 // no hello this long: off the player list
 constexpr auto kHelloStale = std::chrono::seconds(3);
 constexpr auto kMmSilence = std::chrono::seconds(8);
@@ -138,6 +156,11 @@ struct Member {
     // their worst rtt to anyone, delay they confirmed
     uint32_t reportedRtt = 0;
     uint8_t ackedDelay = 0;
+    // host's list they are ready for, 0 = not yet
+    uint32_t modsReady = 0;
+    bool saidNo = false;
+    bool askedHost = false;
+    Clock::time_point lastModAsk{};
     std::string name;
     // fallback through the matchmaker box
     Clock::time_point joinedAt{};
@@ -173,6 +196,34 @@ struct Lobby {
     std::string delay = "auto";
     // host: locked pick, guest: host's locked pick
     uint32_t sessionDelay = 0;
+    // the host's mods, everyone plays with exactly these
+    std::string mods;
+    bool haveMods = false;
+    std::string warnedMods;
+    // host: go without untested code mods
+    bool dropCode = false;
+    // guest: hashes said yes to, received, list turned down
+    std::set<std::string> agreed;
+    std::set<std::string> received;
+    std::string turnedDown;
+    // running download
+    ModRef getting;
+    std::vector<uint8_t> blob;
+    std::vector<bool> got;
+    uint32_t blobTotal = 0;
+    uint32_t blobNext = 0;
+    uint32_t windowEnd = 0;
+    Clock::time_point lastAsk{};
+    std::string failed;
+    // host: packed mods, by hash
+    std::map<std::string, std::vector<uint8_t>> packed;
+    // question on screen
+    LobbyAsk ask;
+    bool asking = false;
+    uint32_t askSlot = 0;
+    // guest: exactly what the question names
+    std::string askList;
+    std::vector<std::string> askHashes;
     std::string root;
     LobbyNote note = LobbyNote::None;
     std::vector<LobbyRoom> rooms;
@@ -296,15 +347,39 @@ sockaddr_in LocalIp()
     return a;
 }
 
+std::string g_modVersion = "?";
+
+// commit in bin/build.txt, next to the game
+std::string GameBuild()
+{
+#ifdef _WIN32
+    wchar_t exe[MAX_PATH * 4] = {};
+    GetModuleFileNameW(nullptr, exe, MAX_PATH * 4);
+    const fs::path at = exe;
+#else
+    std::error_code ec;
+    const fs::path at = fs::read_symlink("/proc/self/exe", ec);
+#endif
+    std::ifstream file(at.parent_path() / "build.txt");
+    std::string id;
+    file >> id;
+    return id.empty() ? "dev" : id;
+}
+
 uint32_t Fingerprint()
 {
-    // fnv1a over game + build
+    // fnv1a over game + build + versions
     uint32_t h = 2166136261u;
     for (const char* p = "SUKE01"; *p; ++p) {
         h = (h ^ static_cast<uint8_t>(*p)) * 16777619u;
     }
     for (int i = 0; i < 4; ++i) {
         h = (h ^ ((kBuild >> (i * 8)) & 0xFF)) * 16777619u;
+    }
+    // same mod version and same game build, or no match at all
+    static const std::string versions = g_modVersion + "/" + GameBuild();
+    for (const char c : versions) {
+        h = (h ^ static_cast<uint8_t>(c)) * 16777619u;
     }
     return h;
 }
@@ -394,6 +469,17 @@ void SendCode(uint8_t kind)
     Send(L.mm, b);
 }
 
+void StopDownload()
+{
+    L.getting = {};
+    L.blob.clear();
+    L.got.clear();
+    L.blobTotal = 0;
+    L.blobNext = 0;
+    L.windowEnd = 0;
+    L.lastAsk = {};
+}
+
 void Reset()
 {
     L.phase = LobbyPhase::Idle;
@@ -406,6 +492,18 @@ void Reset()
     L.saveHave = 0;
     L.saveDone = false;
     L.sessionDelay = 0;
+    L.mods.clear();
+    L.haveMods = false;
+    L.warnedMods.clear();
+    L.dropCode = false;
+    L.agreed.clear();
+    L.received.clear();
+    L.turnedDown.clear();
+    L.failed.clear();
+    StopDownload();
+    L.packed.clear();
+    L.asking = false;
+    ++L.ask.serial;
     L.rooms.clear();
     L.listed = false;
 }
@@ -423,6 +521,310 @@ uint32_t MemberRtt(const Member& m)
         return 0;
     }
     return *std::min_element(m.rtt.begin(), m.rtt.begin() + n);
+}
+
+uint32_t ModsHash()
+{
+    uint32_t h = 2166136261u;
+    for (const char c : L.mods) {
+        h = (h ^ static_cast<uint8_t>(c)) * 16777619u;
+    }
+    return h ? h : 1;
+}
+
+bool Untested(const ModRef& m)
+{
+    return m.code && !TrustedMod(m);
+}
+
+// once per list, on both sides
+void WarnMods()
+{
+    const auto mods = ParseMods(L.mods);
+    if (std::any_of(mods.begin(), mods.end(), Untested) && L.mods != L.warnedMods) {
+        L.warnedMods = L.mods;
+        L.note = LobbyNote::CodeMods;
+    }
+}
+
+fs::path SessionRoot();
+
+// received mods, gone after the match
+fs::path ModFolder()
+{
+    return SessionRoot() / ("p" + std::to_string(L.slot + 1)) / "mods";
+}
+
+std::vector<ModRef> MissingMods()
+{
+    std::vector<ModRef> out;
+    for (const ModRef& m : ParseMods(L.mods)) {
+        if (!HaveMod(m) && !L.received.count(m.hash)) {
+            out.push_back(m);
+        }
+    }
+    return out;
+}
+
+// unknown mods the player has to say yes to first, own running ones don't count
+std::vector<ModRef> Unanswered(bool code)
+{
+    std::vector<ModRef> out;
+    for (const ModRef& m : ParseMods(L.mods)) {
+        const bool have = code ? RunsMod(m) : HaveMod(m);
+        if (m.code == code && !have && !TrustedMod(m) && !L.agreed.count(m.hash)) {
+            out.push_back(m);
+        }
+    }
+    return out;
+}
+
+bool ModsReady()
+{
+    return L.haveMods && MissingMods().empty() && Unanswered(true).empty() && Unanswered(false).empty();
+}
+
+std::string NameList(const std::vector<ModRef>& mods)
+{
+    std::string out;
+    for (size_t i = 0; i < mods.size(); ++i) {
+        const std::string name = mods[i].id.substr(0, 24);
+        if (i && out.size() + name.size() > 40) {
+            return out + " and " + std::to_string(mods.size() - i) + " more";
+        }
+        out += (i ? ", " : "") + name;
+    }
+    return out;
+}
+
+void Ask(LobbyAsk ask, uint32_t slot)
+{
+    ask.serial = L.ask.serial + 1;
+    L.ask = std::move(ask);
+    L.asking = true;
+    L.askSlot = slot;
+}
+
+// be as blunt as possible to prevent people from fucking themselves over
+void AskCodeMods(const std::vector<ModRef>& mods)
+{
+    LobbyAsk ask;
+    ask.danger = true;
+    ask.title = "THIS CAN GET YOU HACKED";
+    ask.lines = {"The host wants you to run code mods:",
+                 NameList(mods),
+                 "A code mod is a program. It can steal your passwords,",
+                 "delete your files or take over your PC.",
+                 "We have NOT checked these. Say NO unless you know",
+                 "and trust the host."};
+    ask.no = "No, play without them";
+    ask.yes = "Yes, I trust this person";
+    Ask(ask, L.slot);
+    MenuLog("asking about code mods: %s", NameList(mods).c_str());
+}
+
+void AskPlainMods(const std::vector<ModRef>& mods)
+{
+    LobbyAsk ask;
+    ask.title = "Download these mods?";
+    ask.lines = {"The host wants to send you mods:",
+                 NameList(mods),
+                 "They have no code in them, but we have NOT",
+                 "checked them.",
+                 "Say no if you don't trust the host.",
+                 "They're deleted after the match."};
+    ask.no = "No, play without them";
+    ask.yes = "Yes, download them";
+    Ask(ask, L.slot);
+    MenuLog("asking about mods: %s", NameList(mods).c_str());
+}
+
+void FinishDownload()
+{
+    const ModRef mod = L.getting;
+    const bool ok = UnpackMod(L.blob, mod, ModFolder().u8string());
+    StopDownload();
+    if (ok) {
+        L.received.insert(mod.hash);
+        MenuLog("got %s from the host", mod.id.c_str());
+    } else {
+        L.failed = mod.hash;
+    }
+}
+
+void AskChunks()
+{
+    std::vector<uint8_t> b;
+    Put32(b, kModAsk);
+    Put32(b, L.code);
+    b.insert(b.end(), L.getting.hash.begin(), L.getting.hash.end()); // kHashLen
+    Put32(b, L.blobNext);
+    L.windowEnd = L.blobNext + kModWindow;
+    L.lastAsk = Clock::now();
+    Send(L.members[0].heard, b);
+}
+
+// guest: get what is missing, ask first for untested code
+void GuestMods()
+{
+    if (!L.haveMods || !L.members[0].reachable) {
+        return;
+    }
+    // list changed under the question, its answer is worth nothing
+    if (L.asking && L.askList != L.mods) {
+        L.asking = false;
+        ++L.ask.serial;
+    }
+    const auto missing = MissingMods();
+    for (const bool code : {true, false}) {
+        const auto open = Unanswered(code);
+        if (open.empty()) {
+            continue;
+        }
+        if (!L.asking && L.turnedDown != L.mods) {
+            code ? AskCodeMods(open) : AskPlainMods(open);
+            L.askList = L.mods;
+            L.askHashes.clear();
+            for (const ModRef& m : open) {
+                L.askHashes.push_back(m.hash);
+            }
+        }
+        return;
+    }
+    if (missing.empty()) {
+        return;
+    }
+    const auto still = std::find_if(missing.begin(), missing.end(), [](const ModRef& m) { return m.hash == L.getting.hash; });
+    if (still == missing.end()) {
+        StopDownload();
+        const auto next = std::find_if(missing.begin(), missing.end(), [](const ModRef& m) { return m.hash != L.failed; });
+        if (next == missing.end()) {
+            return;
+        }
+        L.getting = *next;
+        MenuLog("getting %s from the host", next->id.c_str());
+    }
+    const uint32_t chunks = (L.blobTotal + kModChunk - 1) / kModChunk;
+    const bool windowDone = L.blobTotal && L.blobNext >= std::min(L.windowEnd, chunks);
+    if (windowDone || Clock::now() - L.lastAsk > kModRetry) {
+        AskChunks();
+    }
+}
+
+void OnModAsk(const uint8_t* p, size_t n, const sockaddr_in& from)
+{
+    if (L.slot != 0 || n < 8 + kHashLen + 4 || Get32(p + 4) != L.code) {
+        return;
+    }
+    const auto who = std::find_if(L.members.begin(), L.members.end(), [&](const Member& m) { return m.present && m.reachable && Same(m.heard, from); });
+    const auto now = Clock::now();
+    if (who == L.members.end() || now - who->lastModAsk < kModPace) {
+        return;
+    }
+    who->lastModAsk = now;
+    const std::string hash(reinterpret_cast<const char*>(p + 8), kHashLen);
+    if (!L.packed.count(hash)) {
+        // only what is on our own list
+        const auto list = ParseMods(L.mods);
+        const auto m = std::find_if(list.begin(), list.end(), [&](const ModRef& r) { return r.hash == hash; });
+        if (m == list.end()) {
+            return;
+        }
+        L.packed[hash] = PackMod(*m);
+        MenuLog("sending %s, %u KB", m->id.c_str(), static_cast<uint32_t>(L.packed[hash].size() / 1024));
+    }
+    const std::vector<uint8_t>& packed = L.packed[hash];
+    const uint32_t total = static_cast<uint32_t>(packed.size());
+    const uint32_t first = Get32(p + 8 + kHashLen);
+    for (uint32_t i = 0; i < kModWindow; ++i) {
+        const uint64_t off = (uint64_t(first) + i) * kModChunk;
+        if (off >= total) {
+            break;
+        }
+        std::vector<uint8_t> b;
+        Put32(b, kModData);
+        Put32(b, L.code);
+        b.insert(b.end(), hash.begin(), hash.end());
+        Put32(b, first + i);
+        Put32(b, total);
+        const size_t len = std::min<size_t>(kModChunk, total - off);
+        b.insert(b.end(), packed.begin() + static_cast<std::ptrdiff_t>(off), packed.begin() + static_cast<std::ptrdiff_t>(off + len));
+        Send(from, b);
+    }
+}
+
+void OnModData(const uint8_t* p, size_t n, const sockaddr_in& from)
+{
+    constexpr size_t kHead = 8 + kHashLen + 8;
+    if (L.slot == 0 || n <= kHead || Get32(p + 4) != L.code || !L.members[0].present || !Same(L.members[0].heard, from)
+        || L.getting.hash != std::string(reinterpret_cast<const char*>(p + 8), kHashLen)) {
+        return;
+    }
+    const uint32_t at = Get32(p + 8 + kHashLen);
+    const uint32_t total = Get32(p + 12 + kHashLen);
+    if (!total || total > kModMax || (L.blobTotal && total != L.blobTotal)) {
+        return;
+    }
+    const uint32_t chunks = (total + kModChunk - 1) / kModChunk;
+    if (!L.blobTotal) {
+        L.blobTotal = total;
+        L.blob.assign(total, 0);
+        L.got.assign(chunks, false);
+    }
+    const size_t len = n - kHead;
+    if (at >= chunks || L.got[at] || len != std::min<size_t>(kModChunk, total - size_t(at) * kModChunk)) {
+        return;
+    }
+    std::memcpy(L.blob.data() + size_t(at) * kModChunk, p + kHead, len);
+    L.got[at] = true;
+    while (L.blobNext < chunks && L.got[L.blobNext]) {
+        ++L.blobNext;
+    }
+    if (L.blobNext == chunks) {
+        FinishDownload();
+    }
+}
+
+// a guest said no: the room is the host's, so the host picks
+void HostMods()
+{
+    if (L.asking) {
+        const Member& m = L.members[L.askSlot];
+        if (!m.present || !m.saidNo) {
+            L.asking = false;
+            ++L.ask.serial;
+        }
+        return;
+    }
+    for (uint32_t i = 1; i < 4; ++i) {
+        Member& m = L.members[i];
+        if (!m.present || !m.saidNo || m.askedHost || L.dropCode) {
+            continue;
+        }
+        m.askedHost = true;
+        LobbyAsk ask;
+        ask.title = "Play without your mods?";
+        ask.lines = {(m.name.empty() ? "Player " + std::to_string(i + 1) : m.name) + " said no to your mods.",
+                     "",
+                     "Without them, mods we haven't checked are off for",
+                     "everyone in this match.",
+                     "If you keep them on, the game can't start until",
+                     "that player says yes or leaves."};
+        ask.no = "Keep them on";
+        ask.yes = "Play without them";
+        Ask(ask, i);
+        return;
+    }
+}
+
+bool EveryoneHasMods()
+{
+    for (uint32_t i = 1; i < 4; ++i) {
+        if (L.members[i].present && L.members[i].modsReady != ModsHash()) {
+            return false;
+        }
+    }
+    return true;
 }
 
 uint32_t WorstRtt()
@@ -593,6 +995,25 @@ void LobbyRestart()
     // carried into the session for netplay.info
     SetEnv("DREAMBOUND_NET_ROOM", LobbyCodeText(L.code).c_str());
     SetEnv("DREAMBOUND_NET_NAMES", JoinNames().c_str());
+    std::string mods = "netplay";
+    std::string codeOk;
+    const auto list = ParseMods(L.mods);
+    for (const std::string& id : HelperMods()) {
+        if (std::none_of(list.begin(), list.end(), [&](const ModRef& m) { return m.id == id; })) {
+            mods += "," + id;
+        }
+    }
+    for (const ModRef& m : list) {
+        mods += "," + m.id;
+        if (L.received.count(m.hash) && m.code && (TrustedMod(m) || L.agreed.count(m.hash))) {
+            codeOk += (codeOk.empty() ? "" : ",") + m.id;
+        }
+    }
+    SetEnv("DREAMBOUND_SESSION_MODS", mods.c_str());
+    if (!L.received.empty()) {
+        SetEnv("DREAMBOUND_MODS_EXTRA", fs::absolute(ModFolder()).u8string().c_str());
+        SetEnv("DREAMBOUND_MODS_CODE_OK", codeOk.c_str());
+    }
     MenuLog("restarting into session: slot %u peers %s", mySlot, peers.c_str());
     if (L.sock >= 0) {
         CloseSock(L.sock);
@@ -782,6 +1203,29 @@ void OnHello(const uint8_t* p, size_t n, const sockaddr_in& from, Clock::time_po
                 m.name = name;
                 MenuLog("player %u is %s", p[8] + 1, name.c_str());
             }
+            // mods: ready for this list, the host's list
+            const size_t at = 25u + p[24];
+            const size_t len = at + 6 <= n ? p[at + 4] | (p[at + 5] << 8) : SIZE_MAX;
+            if (len <= kModsMax && at + 6 + len <= n) {
+                m.modsReady = Get32(p + at);
+                const bool saidNo = (flags & kHelloNoCode) != 0;
+                if (saidNo != m.saidNo) {
+                    m.saidNo = saidNo;
+                    m.askedHost = false;
+                }
+                if (p[8] == 0 && L.slot != 0) {
+                    const std::string list(reinterpret_cast<const char*>(p + at + 6), len);
+                    if (!L.haveMods || list != L.mods) {
+                        MenuLog("host's mods: %s", list.empty() ? "none" : list.c_str());
+                        L.mods = list;
+                        L.haveMods = true;
+                        L.failed.clear();
+                    }
+                    if ((flags & kHelloLocked) && ModsReady()) {
+                        WarnMods();
+                    }
+                }
+            }
         }
     }
     const bool viaRelay = m.relay.sin_port && Same(from, m.relay);
@@ -930,6 +1374,12 @@ void Receive()
         case kChunk:
             OnChunk(buf, static_cast<size_t>(n), from);
             break;
+        case kModAsk:
+            OnModAsk(buf, static_cast<size_t>(n), from);
+            break;
+        case kModData:
+            OnModData(buf, static_cast<size_t>(n), from);
+            break;
         case kChunkAck:
             OnChunkAck(buf, static_cast<size_t>(n), from);
             break;
@@ -952,7 +1402,7 @@ void Punch(uint8_t extra = 0)
         Put32(b, L.code);
         b.push_back(static_cast<uint8_t>(L.slot));
         // guests echo the host's lock back
-        b.push_back(static_cast<uint8_t>((L.sessionDelay ? kHelloLocked : 0) | extra));
+        b.push_back(static_cast<uint8_t>((L.sessionDelay ? kHelloLocked : 0) | (L.turnedDown == L.mods && !L.mods.empty() ? kHelloNoCode : 0) | extra));
         Put32(b, NowMs() | 1);
         const uint32_t held = static_cast<uint32_t>(
             std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - m.stampAt).count());
@@ -962,6 +1412,11 @@ void Punch(uint8_t extra = 0)
         b.push_back(0);
         b.push_back(static_cast<uint8_t>(L.name.size()));
         b.insert(b.end(), L.name.begin(), L.name.end());
+        Put32(b, L.slot != 0 && ModsReady() ? ModsHash() : 0);
+        const std::string list = L.slot == 0 ? L.mods : "";
+        b.push_back(static_cast<uint8_t>(list.size()));
+        b.push_back(static_cast<uint8_t>(list.size() >> 8));
+        b.insert(b.end(), list.begin(), list.end());
         if (m.relay.sin_port) {
             Send(m.relay, b);
         }
@@ -1015,9 +1470,18 @@ bool EveryoneHasSave()
 
 } // namespace
 
-void LobbyInit(const char* root)
+void LobbyInit(const char* root, const char* version)
 {
+    g_modVersion = version ? version : "?";
     L.root = root;
+    ModsInit(root);
+    // left from the last match
+    if (!std::getenv("DREAMBOUND_NET_SLOT")) {
+        std::error_code ec;
+        for (int i = 1; i <= 4; ++i) {
+            fs::remove_all(SessionRoot() / ("p" + std::to_string(i)) / "mods", ec);
+        }
+    }
 }
 
 void LobbyErrorRelaunch(bool showLater)
@@ -1025,6 +1489,9 @@ void LobbyErrorRelaunch(bool showLater)
     SaveBack();
     UnsetEnv(kSaveBackEnv);
     for (const char* name : {"DREAMBOUND_NET_SLOT", "DREAMBOUND_NET_PEERS", "DREAMBOUND_NET_DELAY", "DREAMBOUND_NAND_ROOT"}) {
+        UnsetEnv(name);
+    }
+    for (const char* name : {"DREAMBOUND_SESSION_MODS", "DREAMBOUND_MODS_EXTRA", "DREAMBOUND_MODS_CODE_OK"}) {
         UnsetEnv(name);
     }
     UnsetEnv("DREAMBOUND_NET_ROOM");
@@ -1056,6 +1523,9 @@ bool LobbyHost()
         MenuLog("no save to host with");
         return false;
     }
+    L.mods = ModText(RunningMods(true));
+    L.haveMods = true;
+    MenuLog("our mods for the room: %s", L.mods.empty() ? "none" : L.mods.c_str());
     L.phase = LobbyPhase::Hosting;
     L.lastMm = Clock::now();
     SendHost();
@@ -1236,16 +1706,21 @@ void LobbyPoll()
         L.lastPunch = now;
         Punch();
     }
+    if (L.slot != 0) {
+        GuestMods();
+    }
     if (L.slot == 0) {
         UploadSave();
+        HostMods();
         // lock once the save is out, unlock if the room changes
-        const bool ready = LobbyPlayers() >= 2 && EveryoneHasSave() && EnoughPings();
+        const bool ready = LobbyPlayers() >= 2 && EveryoneHasSave() && EnoughPings() && EveryoneHasMods();
         if (!ready && L.sessionDelay && !L.started) {
             L.sessionDelay = 0;
         } else if (ready && !L.sessionDelay) {
             const uint32_t rtt = WorstRtt();
             L.sessionDelay = DelayFor(rtt);
             MenuLog("worst ping %u ms, delay %u", rtt, L.sessionDelay);
+            WarnMods();
         }
     }
 }
@@ -1254,7 +1729,7 @@ bool EveryoneHasDelay()
 {
     for (uint32_t i = 1; i < 4; ++i) {
         const Member& m = L.members[i];
-        if (m.present && m.ackedDelay != L.sessionDelay) {
+        if (m.present && (m.ackedDelay != L.sessionDelay || m.modsReady != ModsHash())) {
             return false;
         }
     }
@@ -1269,7 +1744,7 @@ bool LobbyCanStart()
 
 bool LobbyShouldRestart()
 {
-    return L.phase == LobbyPhase::InRoom && L.started && L.sessionDelay && (L.slot == 0 || L.saveDone);
+    return L.phase == LobbyPhase::InRoom && L.started && L.sessionDelay && (L.slot == 0 || (L.saveDone && ModsReady()));
 }
 
 std::vector<std::string> LobbyNames()
@@ -1338,4 +1813,62 @@ std::string JoinNames()
         out += n;
     }
     return out;
+}
+
+const LobbyAsk* LobbyQuestion()
+{
+    return L.asking ? &L.ask : nullptr;
+}
+
+void LobbyAnswer(bool yes)
+{
+    if (!L.asking) {
+        return;
+    }
+    L.asking = false;
+    ++L.ask.serial;
+    if (L.slot == 0) {
+        MenuLog(yes ? "playing without unchecked mods" : "mods stay on");
+        if (yes) {
+            L.dropCode = true;
+            L.mods = ModText(RunningMods(false));
+            L.sessionDelay = 0;
+        }
+        return;
+    }
+    MenuLog(yes ? "said yes to the mods" : "said no to the mods");
+    if (!yes) {
+        L.turnedDown = L.mods;
+        return;
+    }
+    if (L.askList == L.mods) {
+        L.agreed.insert(L.askHashes.begin(), L.askHashes.end());
+    }
+}
+
+// room button while a no is standing
+bool LobbyAskAgain()
+{
+    if (L.phase != LobbyPhase::InRoom || L.asking) {
+        return false;
+    }
+    if (L.slot != 0) {
+        const bool again = !L.turnedDown.empty();
+        L.turnedDown.clear();
+        return again;
+    }
+    bool again = false;
+    for (Member& m : L.members) {
+        again |= m.present && m.saidNo && m.askedHost;
+        m.askedHost = false;
+    }
+    return again;
+}
+
+int LobbyModPercent()
+{
+    if (L.phase != LobbyPhase::InRoom || L.slot == 0 || L.getting.hash.empty()) {
+        return -1;
+    }
+    return L.blobTotal ? static_cast<int>(uint64_t(L.blobNext) * kModChunk * 100 / (uint64_t(L.blobTotal) + kModChunk)) : 0;
 }
