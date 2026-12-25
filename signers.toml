@@ -1,0 +1,7 @@
+# who can sign the mod list, signed by the root key
+serial = 1798158053
+until = 1829694053
+
+[[signer]]
+name = "jw"
+key = "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBBBdlQPUt5ce22149z1F+1NiVQ0x2Ko7qagZyUCIqtjFDe5GUxg+iVXA4N8BPMNk73xG7hx01dybMWXxvq84TMI="
