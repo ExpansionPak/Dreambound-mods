@@ -232,15 +232,18 @@ std::string Digest(const fs::path& root)
     return sha.Hex();
 }
 
-// "id version sha256" lines, written by package.sh
+// "id version sha256" lines, ours from package.sh, approved ones from the launcher
 bool TrustedDigest(const std::string& id, const std::string& digest, size_t digits)
 {
     static const auto list = [] {
         std::vector<std::pair<std::string, std::string>> out;
-        std::ifstream f(fs::u8path(g_root) / "trusted.txt");
-        for (std::string name, version, sha; f >> name >> version >> sha;) {
-            if (sha.size() == 64) {
-                out.emplace_back(name, sha);
+        const fs::path root = fs::u8path(g_root);
+        for (const fs::path& file : {root / "trusted.txt", root / ".." / ".trusted.txt"}) {
+            std::ifstream f(file);
+            for (std::string name, version, sha; f >> name >> version >> sha;) {
+                if (sha.size() == 64) {
+                    out.emplace_back(name, sha);
+                }
             }
         }
         return out;
