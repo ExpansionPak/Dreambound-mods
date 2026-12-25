@@ -3,3 +3,4 @@ dist/
 *.dll
 *.dylib
 *.o
+netplay/trusted.txt
