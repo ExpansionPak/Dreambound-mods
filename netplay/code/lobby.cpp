@@ -1,6 +1,7 @@
 // online lobby: matchmaker client, punching, host save to guests, restart into lockstep
-// matchmaker: "DBMM" v1 udp, address from netplay.txt
+// matchmaker: "DBMM" v1 over https, or udp when netplay.txt names a host:port
 
+#include "https.h"
 #include "lobby.h"
 #include "mods.h"
 #include "wc_mod_api.h"
@@ -18,6 +19,7 @@ std::string JoinNames();
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <random>
 #include <set>
 #include <string>
 #include <vector>
@@ -115,7 +117,18 @@ constexpr uint8_t kHelloBye = 2;
 constexpr uint8_t kHelloNoCode = 4;
 // no hello this long: off the player list
 constexpr auto kHelloStale = std::chrono::seconds(3);
-constexpr auto kMmSilence = std::chrono::seconds(8);
+constexpr auto kMmSilence = std::chrono::seconds(15);
+// free request quota, ask less while nothing happens
+constexpr auto kKeepaliveAlone = std::chrono::milliseconds(3000);
+constexpr auto kKeepaliveReady = std::chrono::milliseconds(1000);
+constexpr auto kListEvery = std::chrono::milliseconds(3000);
+constexpr auto kHostRetry = std::chrono::milliseconds(3000);
+constexpr auto kStunAsk = std::chrono::milliseconds(500);
+constexpr auto kStunKeep = std::chrono::seconds(10);
+constexpr uint32_t kStunTries = 4;
+constexpr const char* kStunServers[] = {"stun.cloudflare.com:3478", "stun.l.google.com:19302"};
+// never heard from someone in the room
+constexpr auto kUnreachable = std::chrono::seconds(20);
 constexpr auto kResendEvery = std::chrono::milliseconds(100);
 
 // printable ascii, menu font safe
@@ -172,8 +185,16 @@ struct Member {
 
 struct Lobby {
     int sock = -1;
+    // udp matchmaker, or the stun server with https
     sockaddr_in mm{};
     sockaddr_in local{};
+    bool https = false;
+    // what the internet sees, from stun
+    sockaddr_in pub{};
+    std::array<uint8_t, 12> stunId{};
+    std::array<uint8_t, 8> token{};
+    uint32_t stunAsked = 0;
+    Clock::time_point lastStun{};
     uint32_t fp = 0;
     LobbyPhase phase = LobbyPhase::Idle;
     uint32_t code = 0;
@@ -288,7 +309,7 @@ std::string Trim(const std::string& s)
 }
 
 // netplay.txt matchmaker overrides
-constexpr const char* kDefaultMatchmaker = "mm.jellyquest.dpdns.org:52848";
+constexpr const char* kDefaultMatchmaker = "https://rooms.jellyquest.dpdns.org/v1";
 
 void ReadConfig()
 {
@@ -395,9 +416,24 @@ bool OpenSocket()
         MenuLog("no matchmaker set in netplay.txt");
         return false;
     }
-    if (!Resolve(L.mmText, L.mm)) {
-        MenuLog("can't resolve matchmaker %s", L.mmText.c_str());
+    L.https = L.mmText.rfind("http", 0) == 0;
+    const std::string server = L.https ? kStunServers[0] : L.mmText;
+    if (!Resolve(server, L.mm)) {
+        MenuLog("can't resolve %s", server.c_str());
         return false;
+    }
+    if (L.https) {
+        std::random_device random;
+        for (uint8_t& b : L.stunId) {
+            b = static_cast<uint8_t>(random());
+        }
+        for (uint8_t& b : L.token) {
+            b = static_cast<uint8_t>(random());
+        }
+        L.pub = {};
+        L.stunAsked = 0;
+        L.lastStun = {};
+        HttpsStart(L.mmText);
     }
 #ifdef _WIN32
     L.sock = static_cast<int>(socket(AF_INET, SOCK_DGRAM, 0));
@@ -436,6 +472,72 @@ void Send(const sockaddr_in& to, const std::vector<uint8_t>& b)
     sendto(L.sock, reinterpret_cast<const char*>(b.data()), static_cast<int>(b.size()), 0, reinterpret_cast<const sockaddr*>(&to), sizeof(to));
 }
 
+void SendMm(const std::vector<uint8_t>& b)
+{
+    if (!L.https) {
+        Send(L.mm, b);
+        return;
+    }
+    // host and join need our public address, the poll retries
+    if ((b[5] == kHost || b[5] == kJoin) && !L.pub.sin_port) {
+        return;
+    }
+    std::vector<uint8_t> body;
+    PutAddr(body, L.pub);
+    body.insert(body.end(), L.token.begin(), L.token.end());
+    body.insert(body.end(), b.begin(), b.end());
+    HttpsPost(std::move(body));
+}
+
+void AskStun(Clock::time_point now)
+{
+    if (!L.https || now - L.lastStun < (L.pub.sin_port ? Clock::duration(kStunKeep) : Clock::duration(kStunAsk))) {
+        return;
+    }
+    L.lastStun = now;
+    if (!L.pub.sin_port && L.stunAsked && L.stunAsked % kStunTries == 0) {
+        const char* next = kStunServers[L.stunAsked / kStunTries % std::size(kStunServers)];
+        MenuLog("no stun answer, trying %s", next);
+        Resolve(next, L.mm);
+    }
+    ++L.stunAsked;
+    std::vector<uint8_t> b = {0, 1, 0, 0, 0x21, 0x12, 0xA4, 0x42};
+    b.insert(b.end(), L.stunId.begin(), L.stunId.end());
+    Send(L.mm, b);
+}
+
+void OnStun(const uint8_t* p, size_t n)
+{
+    if (n < 20 || p[0] != 1 || p[1] != 1 || std::memcmp(p + 8, L.stunId.data(), L.stunId.size()) != 0) {
+        return;
+    }
+    for (size_t at = 20; at + 4 <= n;) {
+        const uint32_t type = (p[at] << 8) | p[at + 1];
+        const uint32_t size = (p[at + 2] << 8) | p[at + 3];
+        const uint8_t* v = p + at + 4;
+        if (at + 4 + size > n) {
+            return;
+        }
+        // xor-mapped-address, ipv4
+        if (type == 0x0020 && size >= 8 && v[1] == 1) {
+            uint8_t ip[4];
+            for (int i = 0; i < 4; ++i) {
+                ip[i] = v[4 + i] ^ p[4 + i];
+            }
+            sockaddr_in a{};
+            a.sin_family = AF_INET;
+            std::memcpy(&a.sin_addr.s_addr, ip, 4);
+            a.sin_port = htons(static_cast<uint16_t>(((v[2] << 8) | v[3]) ^ 0x2112));
+            if (!Same(a, L.pub)) {
+                MenuLog(L.pub.sin_port ? "public address changed" : "got our public address");
+            }
+            L.pub = a;
+            return;
+        }
+        at += 4 + ((size + 3) & ~3u);
+    }
+}
+
 std::vector<uint8_t> MmHeader(uint8_t kind)
 {
     std::vector<uint8_t> b = {'D', 'B', 'M', 'M', kMmVersion, kind};
@@ -451,7 +553,7 @@ void SendHost()
     char name[16] = {};
     std::strncpy(name, L.name.c_str(), sizeof(name));
     b.insert(b.end(), name, name + 16);
-    Send(L.mm, b);
+    SendMm(b);
 }
 
 void SendJoin()
@@ -459,14 +561,14 @@ void SendJoin()
     auto b = MmHeader(kJoin);
     Put32(b, L.code);
     PutAddr(b, L.local);
-    Send(L.mm, b);
+    SendMm(b);
 }
 
 void SendCode(uint8_t kind)
 {
     auto b = MmHeader(kind);
     Put32(b, L.code);
-    Send(L.mm, b);
+    SendMm(b);
 }
 
 void StopDownload()
@@ -1289,6 +1391,42 @@ void OnChunkAck(const uint8_t* p, size_t n, const sockaddr_in& from)
     }
 }
 
+void OnMm(const uint8_t* buf, size_t n)
+{
+    if (n < 6 || std::memcmp(buf, "DBMM", 4) != 0) {
+        return;
+    }
+    L.lastMm = Clock::now();
+    if (buf[5] == kRelayed) {
+        OnRelayed(buf, n);
+    } else if (buf[5] == kRoom && L.phase != LobbyPhase::Browsing) {
+        OnRoom(buf, n);
+    } else if (buf[5] == kRooms && L.phase == LobbyPhase::Browsing && n >= 7) {
+        L.rooms.clear();
+        L.listed = true;
+        const uint32_t count = buf[6];
+        for (uint32_t i = 0; i < count && 7 + (i + 1) * 22 <= n; ++i) {
+            const uint8_t* e = buf + 7 + i * 22;
+            const char* name = reinterpret_cast<const char*>(e + 6);
+            L.rooms.push_back({Get32(e), e[4], e[5], ListedName(std::string(name, strnlen(name, 16)))});
+        }
+    } else if (buf[5] == kError && n >= 7) {
+        MenuLog("matchmaker error %u", buf[6]);
+        const bool gone = buf[6] == kErrNoRoom && L.phase == LobbyPhase::InRoom;
+        if (gone || L.phase == LobbyPhase::Hosting) {
+            const bool guest = gone && L.slot != 0;
+            Reset();
+            L.note = guest ? LobbyNote::HostLeft : LobbyNote::Lost;
+        } else if (L.phase == LobbyPhase::Searching) {
+            // full, gone or another version, back to the list
+            L.code = 0;
+            L.phase = LobbyPhase::Browsing;
+            L.lastList = {};
+            L.note = buf[6] == kErrMismatch ? LobbyNote::OtherVersion : LobbyNote::JoinFailed;
+        }
+    }
+}
+
 void Receive()
 {
     uint8_t buf[2048];
@@ -1332,35 +1470,10 @@ void Receive()
             return;
         }
         if (Same(from, L.mm)) {
-            if (n < 6 || std::memcmp(buf, "DBMM", 4) != 0) {
-                continue;
-            }
-            L.lastMm = Clock::now();
-            if (buf[5] == kRelayed) {
-                OnRelayed(buf, static_cast<size_t>(n));
-            } else if (buf[5] == kRoom) {
-                OnRoom(buf, static_cast<size_t>(n));
-            } else if (buf[5] == kRooms && L.phase == LobbyPhase::Browsing && n >= 7) {
-                L.rooms.clear();
-                L.listed = true;
-                const uint32_t count = buf[6];
-                for (uint32_t i = 0; i < count && 7 + (i + 1) * 22 <= static_cast<uint32_t>(n); ++i) {
-                    const uint8_t* e = buf + 7 + i * 22;
-                    const char* name = reinterpret_cast<const char*>(e + 6);
-                    L.rooms.push_back({Get32(e), e[4], e[5], ListedName(std::string(name, strnlen(name, 16)))});
-                }
-            } else if (buf[5] == kError && n >= 7) {
-                MenuLog("matchmaker error %u", buf[6]);
-                if (buf[6] == kErrNoRoom && L.phase == LobbyPhase::InRoom && L.slot != 0) {
-                    Reset();
-                    L.note = LobbyNote::HostLeft;
-                } else if (L.phase == LobbyPhase::Searching) {
-                    // full, gone or another version, back to the list
-                    L.code = 0;
-                    L.phase = LobbyPhase::Browsing;
-                    L.lastList = {};
-                    L.note = buf[6] == kErrMismatch ? LobbyNote::OtherVersion : LobbyNote::JoinFailed;
-                }
+            if (L.https) {
+                OnStun(buf, static_cast<size_t>(n));
+            } else {
+                OnMm(buf, static_cast<size_t>(n));
             }
             continue;
         }
@@ -1528,7 +1641,7 @@ bool LobbyHost()
     MenuLog("our mods for the room: %s", L.mods.empty() ? "none" : L.mods.c_str());
     L.phase = LobbyPhase::Hosting;
     L.lastMm = Clock::now();
-    SendHost();
+    L.lastList = {};
     return true;
 }
 
@@ -1657,10 +1770,15 @@ void LobbyPoll()
         return;
     }
     Receive();
+    for (std::vector<uint8_t> reply; L.https && L.phase != LobbyPhase::Idle && HttpsTake(reply);) {
+        L.lastMm = Clock::now();
+        OnMm(reply.data(), reply.size());
+    }
     if (L.phase == LobbyPhase::Idle) {
         return;
     }
     const auto now = Clock::now();
+    AskStun(now);
     if (now - L.lastMm > kMmSilence) {
         MenuLog("matchmaker went quiet");
         const bool guest = L.phase == LobbyPhase::InRoom && L.slot != 0;
@@ -1668,15 +1786,24 @@ void LobbyPoll()
         L.note = guest ? LobbyNote::HostLeft : LobbyNote::Lost;
         return;
     }
-    if (L.phase == LobbyPhase::Browsing) {
-        if (now - L.lastList > std::chrono::milliseconds(1500)) {
+    // waits for our public address
+    const bool ready = !L.https || L.pub.sin_port;
+    if (L.phase == LobbyPhase::Hosting) {
+        if (ready && now - L.lastList > kHostRetry) {
             L.lastList = now;
-            Send(L.mm, MmHeader(kList));
+            SendHost();
+        }
+        return;
+    }
+    if (L.phase == LobbyPhase::Browsing) {
+        if (now - L.lastList > kListEvery) {
+            L.lastList = now;
+            SendMm(MmHeader(kList));
         }
         return;
     }
     if (L.phase == LobbyPhase::Searching) {
-        if (now - L.lastList > std::chrono::milliseconds(1000)) {
+        if (ready && now - L.lastList > std::chrono::milliseconds(1000)) {
             L.lastList = now;
             SendJoin();
         }
@@ -1685,11 +1812,21 @@ void LobbyPoll()
     if (L.phase != LobbyPhase::InRoom) {
         return;
     }
-    if (now - L.lastKeep > kKeepalive) {
+    if (now - L.lastKeep > (L.sessionDelay ? kKeepaliveReady : LobbyPlayers() < 2 ? kKeepaliveAlone : kKeepalive)) {
         L.lastKeep = now;
         SendJoin();
     }
-    for (uint32_t i = 0; i < 4; ++i) {
+    // the later slot makes room
+    for (uint32_t i = 0; i < L.slot; ++i) {
+        const Member& m = L.members[i];
+        if (m.present && !m.heard.sin_port && !L.started && now - m.joinedAt > kUnreachable) {
+            MenuLog("no way through to player %u", i + 1);
+            LobbyLeave();
+            L.note = LobbyNote::Unreachable;
+            return;
+        }
+    }
+    for (uint32_t i = 0; i < 4 && !L.https; ++i) {
         Member& m = L.members[i];
         if (!m.present || i == L.slot || m.direct || m.relay.sin_port || now - m.joinedAt < kRelayAfter
             || now - m.relayAsked < kRelayAskEvery) {
@@ -1700,7 +1837,7 @@ void LobbyPoll()
         Put32(b, L.code);
         b.push_back(static_cast<uint8_t>(L.slot));
         b.push_back(static_cast<uint8_t>(i));
-        Send(L.mm, b);
+        SendMm(b);
     }
     if (now - L.lastPunch > kPunchEvery) {
         L.lastPunch = now;
@@ -1713,10 +1850,10 @@ void LobbyPoll()
         UploadSave();
         HostMods();
         // lock once the save is out, unlock if the room changes
-        const bool ready = LobbyPlayers() >= 2 && EveryoneHasSave() && EnoughPings() && EveryoneHasMods();
-        if (!ready && L.sessionDelay && !L.started) {
+        const bool settled = LobbyPlayers() >= 2 && EveryoneHasSave() && EnoughPings() && EveryoneHasMods();
+        if (!settled && L.sessionDelay && !L.started) {
             L.sessionDelay = 0;
-        } else if (ready && !L.sessionDelay) {
+        } else if (settled && !L.sessionDelay) {
             const uint32_t rtt = WorstRtt();
             L.sessionDelay = DelayFor(rtt);
             MenuLog("worst ping %u ms, delay %u", rtt, L.sessionDelay);
@@ -1775,7 +1912,12 @@ void LobbyOnExit()
     }
     for (int i = 0; i < 3; ++i) {
         Punch(kHelloBye);
-        SendCode(kLeave);
+        if (!L.https || i == 0) {
+            SendCode(kLeave);
+        }
+    }
+    if (L.https) {
+        HttpsFlush(500);
     }
 }
 

@@ -5,7 +5,7 @@
 #include <vector>
 
 enum class LobbyPhase { Idle, Hosting, Browsing, Searching, InRoom };
-enum class LobbyNote { None, HostLeft, Lost, JoinFailed, OtherVersion, CodeMods };
+enum class LobbyNote { None, HostLeft, Lost, JoinFailed, OtherVersion, CodeMods, Unreachable };
 
 struct LobbyRoom {
     uint32_t code = 0;

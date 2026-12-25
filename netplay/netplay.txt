@@ -4,6 +4,6 @@
 peers = 127.0.0.1:7000, 127.0.0.1:7001
 delay = 3
 # online menu
-# matchmaker = host:port
+# matchmaker = https://... or host:port
 # name = Kirby
 # online_delay = auto (from ping) or a frame count

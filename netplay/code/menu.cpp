@@ -161,6 +161,7 @@ struct Scratch {
     uint32_t wError = 0;
     uint32_t wVersion = 0;
     uint32_t wMods = 0;
+    uint32_t wBlocked = 0;
     uint32_t sTopN = 0;
     uint32_t sTransN = 0;
     uint32_t sModeN = 0;
@@ -225,7 +226,7 @@ uint32_t g_frameIcon = 0;
 bool g_cancel = false;
 uint32_t g_pageScene = 0;
 // host restart prompt, a lost connection, or a room on another version
-enum class Popup { None, HostStart, Error, Version, CodeMods };
+enum class Popup { None, HostStart, Error, Version, CodeMods, Blocked };
 Popup g_popup = Popup::None;
 uint32_t g_popupScene = 0;
 // back from a dropped session, show once the main menu is up
@@ -341,6 +342,7 @@ bool EnsureScratch(WcCpu* cpu)
     wide(s.wError, "A communication error\nhas occurred.");
     wide(s.wVersion, "This room uses a different\nversion. Please update.");
     wide(s.wMods, "Code mods are on. They can\nVERY EASILY desync the game\nand likely aren't tested.");
+    wide(s.wBlocked, "Couldn't reach this room.\nOne of your networks blocks\nplaying directly.");
     str(s.sTopN, "TopN");
     str(s.sTransN, "TransN");
     str(s.sModeN, "ModeN");
@@ -765,7 +767,7 @@ void OpenPopup(WcCpu* cpu, uint32_t scene, Popup kind)
     Call(cpu, kPaneHide, {s.pane});
     Drop(cpu, s.pane);
     Call(cpu, kLayoutPane, {s.pane, msg, kStrConfirmText});
-    Call(cpu, kPaneSetText, {s.pane, kind == Popup::Error ? s.wError : kind == Popup::Version ? s.wVersion : kind == Popup::CodeMods ? s.wMods : s.wRestart});
+    Call(cpu, kPaneSetText, {s.pane, kind == Popup::Error ? s.wError : kind == Popup::Version ? s.wVersion : kind == Popup::CodeMods ? s.wMods : kind == Popup::Blocked ? s.wBlocked : s.wRestart});
     Drop(cpu, s.pane);
     Call(cpu, kLayoutRoot, {s.pane, msg});
     Call(cpu, kPaneShow, {s.pane});
@@ -774,7 +776,7 @@ void OpenPopup(WcCpu* cpu, uint32_t scene, Popup kind)
     Call(cpu, kWiiButtonBlink, {msg + kUnlockButton});
     g_api->write32(msg + kUnlockState, 1);
     g_popup = kind;
-    MenuLog(kind == Popup::Error ? "error window up" : kind == Popup::Version ? "version warning up" : kind == Popup::CodeMods ? "code mod warning up" : "restart prompt up");
+    MenuLog(kind == Popup::Error ? "error window up" : kind == Popup::Version ? "version warning up" : kind == Popup::CodeMods ? "code mod warning up" : kind == Popup::Blocked ? "blocked network window up" : "restart prompt up");
 }
 
 // same as the close press, no action
@@ -840,6 +842,12 @@ void LobbyTick(WcCpu* cpu)
         MenuLog("room is on another version");
         DropPopup(cpu);
         OpenPopup(cpu, g_pageScene, Popup::Version);
+    }
+    if (note == LobbyNote::Unreachable) {
+        DropPopup(cpu);
+        SetView(cpu, View::Menu, 0, false);
+        OpenPopup(cpu, g_pageScene, Popup::Blocked);
+        return;
     }
     if (note == LobbyNote::CodeMods) {
         DropPopup(cpu);
