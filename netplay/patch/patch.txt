@@ -11,9 +11,11 @@ delta root/anim/Online_Disable.brlan root/anim/Option_Disable.brlan 43480248fc3d
 delta root/anim/Online_Enable.brlan root/anim/Option_Enable.brlan af54c739ce3e810a.bin 09e928957b80c82f
 delta root/anim/Online_Unlock.brlan root/anim/Option_Unlock.brlan 91a1ae7bb8086d99.bin 9c1a3cd1a6f25f3e
 delta root/blyt/Online.brlyt root/blyt/Option.brlyt 1053dc2993bb62e4.bin 44586ede47be3535
-raw root/blyt/OnlineMenu.brlyt a962720bd55ad4dc.bin a962720bd55ad4dc
+raw root/blyt/OnlineMenu.brlyt be04cd98cc7afc7c.bin be04cd98cc7afc7c
 raw root/blyt/OnlineCode.brlyt 94ba3ba1d0c04be2.bin 94ba3ba1d0c04be2
-raw root/blyt/OnlineRoom.brlyt 35ad9f865cd8c6da.bin 35ad9f865cd8c6da
+raw root/blyt/OnlineRoom.brlyt c036f25d938be5e6.bin c036f25d938be5e6
+delta root/blyt/OnlineWarn.brlyt root/blyt/UnlockWindow.brlyt 3702c8c51d15fece.bin 3d0e79fbb3c861d6
+delta root/blyt/OnlineAsk.brlyt root/blyt/UnlockWindow.brlyt f9baa8e3fc80870b.bin 585f1afe0865e938
 raw root/blyt/OnlineLine.brlyt 62e4fb0c4bdcc7fc.bin 62e4fb0c4bdcc7fc
 delta root/blyt/OnlineDisc.brlyt root/blyt/FrameIcon.brlyt 6fc757191f4effec.bin 5ffbed1ea9926586
 font root/font/OnlineHelp.brfnt font/jp/StaffCredits.brfnt 2 e19ad7ca75ecfef8
@@ -39,6 +41,9 @@ raw root/timg/OnlineKeySh.tpl c6fb86fc699a0adb.bin c6fb86fc699a0adb
 raw root/timg/OnlineCard.tpl 56d29a83566efc42.bin 56d29a83566efc42
 raw root/timg/OnlineCardSh.tpl c1653f9d77a5a3ed.bin c1653f9d77a5a3ed
 raw root/timg/OnlineHelp.tpl ac5389f2cac0abc4.bin ac5389f2cac0abc4
+raw root/timg/OnlineAsk.tpl 2c11aeeea81f8a83.bin 2c11aeeea81f8a83
+raw root/timg/OnlineAskLine.tpl cb45d6aad7d720dc.bin cb45d6aad7d720dc
+raw root/timg/OnlineAskSh.tpl ab6cdbc73df76cee.bin ab6cdbc73df76cee
 raw root/timg/OnlineP1.tpl 18ee118c91f30634.bin 18ee118c91f30634
 raw root/timg/OnlineP2.tpl 217c285d94541105.bin 217c285d94541105
 raw root/timg/OnlineP3.tpl 7a521ea7a17af66f.bin 7a521ea7a17af66f
@@ -55,9 +60,11 @@ delta root/anim/Online_Disable.brlan root/anim/Option_Disable.brlan 43480248fc3d
 delta root/anim/Online_Enable.brlan root/anim/Option_Enable.brlan af54c739ce3e810a.bin 09e928957b80c82f
 delta root/anim/Online_Unlock.brlan root/anim/Option_Unlock.brlan 91a1ae7bb8086d99.bin 9c1a3cd1a6f25f3e
 delta root/blyt/Online.brlyt root/blyt/Option.brlyt 1053dc2993bb62e4.bin 1b2c20610309ca1a
-raw root/blyt/OnlineMenu.brlyt a962720bd55ad4dc.bin a962720bd55ad4dc
+raw root/blyt/OnlineMenu.brlyt be04cd98cc7afc7c.bin be04cd98cc7afc7c
 raw root/blyt/OnlineCode.brlyt 94ba3ba1d0c04be2.bin 94ba3ba1d0c04be2
-raw root/blyt/OnlineRoom.brlyt 35ad9f865cd8c6da.bin 35ad9f865cd8c6da
+raw root/blyt/OnlineRoom.brlyt c036f25d938be5e6.bin c036f25d938be5e6
+delta root/blyt/OnlineWarn.brlyt root/blyt/UnlockWindow.brlyt 525de1ad65c98a7a.bin 3d0e79fbb3c861d6
+delta root/blyt/OnlineAsk.brlyt root/blyt/UnlockWindow.brlyt d019eb01be0c255f.bin 585f1afe0865e938
 raw root/blyt/OnlineLine.brlyt 62e4fb0c4bdcc7fc.bin 62e4fb0c4bdcc7fc
 delta root/blyt/OnlineDisc.brlyt root/blyt/FrameIcon.brlyt 6fc757191f4effec.bin 5ffbed1ea9926586
 font root/font/OnlineHelp.brfnt font/jp/StaffCredits.brfnt 2 e19ad7ca75ecfef8
@@ -83,6 +90,9 @@ raw root/timg/OnlineKeySh.tpl c6fb86fc699a0adb.bin c6fb86fc699a0adb
 raw root/timg/OnlineCard.tpl 56d29a83566efc42.bin 56d29a83566efc42
 raw root/timg/OnlineCardSh.tpl c1653f9d77a5a3ed.bin c1653f9d77a5a3ed
 raw root/timg/OnlineHelp.tpl ac5389f2cac0abc4.bin ac5389f2cac0abc4
+raw root/timg/OnlineAsk.tpl 2c11aeeea81f8a83.bin 2c11aeeea81f8a83
+raw root/timg/OnlineAskLine.tpl cb45d6aad7d720dc.bin cb45d6aad7d720dc
+raw root/timg/OnlineAskSh.tpl ab6cdbc73df76cee.bin ab6cdbc73df76cee
 raw root/timg/OnlineP1.tpl 18ee118c91f30634.bin 18ee118c91f30634
 raw root/timg/OnlineP2.tpl 217c285d94541105.bin 217c285d94541105
 raw root/timg/OnlineP3.tpl 7a521ea7a17af66f.bin 7a521ea7a17af66f
@@ -99,9 +109,11 @@ delta root/anim/Online_Disable.brlan root/anim/Option_Disable.brlan 43480248fc3d
 delta root/anim/Online_Enable.brlan root/anim/Option_Enable.brlan af54c739ce3e810a.bin 09e928957b80c82f
 delta root/anim/Online_Unlock.brlan root/anim/Option_Unlock.brlan 91a1ae7bb8086d99.bin 9c1a3cd1a6f25f3e
 delta root/blyt/Online.brlyt root/blyt/Option.brlyt 1053dc2993bb62e4.bin 3a7289ae2fb3f97e
-raw root/blyt/OnlineMenu.brlyt a962720bd55ad4dc.bin a962720bd55ad4dc
+raw root/blyt/OnlineMenu.brlyt be04cd98cc7afc7c.bin be04cd98cc7afc7c
 raw root/blyt/OnlineCode.brlyt 94ba3ba1d0c04be2.bin 94ba3ba1d0c04be2
-raw root/blyt/OnlineRoom.brlyt 35ad9f865cd8c6da.bin 35ad9f865cd8c6da
+raw root/blyt/OnlineRoom.brlyt c036f25d938be5e6.bin c036f25d938be5e6
+delta root/blyt/OnlineWarn.brlyt root/blyt/UnlockWindow.brlyt 525de1ad65c98a7a.bin 3d0e79fbb3c861d6
+delta root/blyt/OnlineAsk.brlyt root/blyt/UnlockWindow.brlyt d019eb01be0c255f.bin 585f1afe0865e938
 raw root/blyt/OnlineLine.brlyt 62e4fb0c4bdcc7fc.bin 62e4fb0c4bdcc7fc
 delta root/blyt/OnlineDisc.brlyt root/blyt/FrameIcon.brlyt 6fc757191f4effec.bin 5ffbed1ea9926586
 font root/font/OnlineHelp.brfnt font/jp/StaffCredits.brfnt 2 e19ad7ca75ecfef8
@@ -127,6 +139,9 @@ raw root/timg/OnlineKeySh.tpl c6fb86fc699a0adb.bin c6fb86fc699a0adb
 raw root/timg/OnlineCard.tpl 56d29a83566efc42.bin 56d29a83566efc42
 raw root/timg/OnlineCardSh.tpl c1653f9d77a5a3ed.bin c1653f9d77a5a3ed
 raw root/timg/OnlineHelp.tpl ac5389f2cac0abc4.bin ac5389f2cac0abc4
+raw root/timg/OnlineAsk.tpl 2c11aeeea81f8a83.bin 2c11aeeea81f8a83
+raw root/timg/OnlineAskLine.tpl cb45d6aad7d720dc.bin cb45d6aad7d720dc
+raw root/timg/OnlineAskSh.tpl ab6cdbc73df76cee.bin ab6cdbc73df76cee
 raw root/timg/OnlineP1.tpl 18ee118c91f30634.bin 18ee118c91f30634
 raw root/timg/OnlineP2.tpl 217c285d94541105.bin 217c285d94541105
 raw root/timg/OnlineP3.tpl 7a521ea7a17af66f.bin 7a521ea7a17af66f
