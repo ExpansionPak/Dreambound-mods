@@ -30,7 +30,13 @@ bool LobbyAskAgain();
 // download of the host's mods, -1 = none running
 int LobbyModPercent();
 void LobbyInit(const char* root, const char* version);
-bool LobbyHost();
+// anyone or friends only, then hosts
+void LobbyAskHost();
+bool LobbyAsksHost();
+void LobbyDropAsk();
+// hidden = not in the room list, code only
+bool LobbyHost(bool hidden);
+bool LobbyPrivate();
 // list rooms until one is picked
 bool LobbyBrowse();
 const std::vector<LobbyRoom>& LobbyRooms();

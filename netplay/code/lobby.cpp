@@ -110,6 +110,7 @@ constexpr auto kModRetry = std::chrono::milliseconds(150);
 
 // bump when lockstep, save sync or the menu archives change
 constexpr uint32_t kBuild = 5;
+constexpr uint8_t kRoomPrivate = 1;
 
 constexpr auto kKeepalive = std::chrono::milliseconds(2000);
 constexpr auto kPunchEvery = std::chrono::milliseconds(200);
@@ -215,6 +216,9 @@ struct Lobby {
     uint32_t slot = 0;
     uint32_t cap = 4;
     bool started = false;
+    // not in the room list, asked for / confirmed by the server
+    bool wantPrivate = false;
+    bool isPrivate = false;
     std::array<Member, 4> members{};
     Clock::time_point lastMm{};
     Clock::time_point lastKeep{};
@@ -256,6 +260,8 @@ struct Lobby {
     LobbyAsk ask;
     bool asking = false;
     uint32_t askSlot = 0;
+    // the question is who can join
+    bool askRoom = false;
     // guest: exactly what the question names
     std::string askList;
     std::vector<std::string> askKeys;
@@ -598,6 +604,7 @@ void SendHost()
     char name[16] = {};
     std::strncpy(name, L.name.c_str(), sizeof(name));
     b.insert(b.end(), name, name + 16);
+    b.push_back(L.wantPrivate ? kRoomPrivate : 0);
     SendMm(b);
 }
 
@@ -633,6 +640,8 @@ void Reset()
     L.code = 0;
     L.slot = 0;
     L.started = false;
+    L.wantPrivate = false;
+    L.isPrivate = false;
     L.members = {};
     if (L.sock >= 0) {
         TurnClose(L.sock);
@@ -655,6 +664,7 @@ void Reset()
     StopDownload();
     L.packed.clear();
     L.asking = false;
+    L.askRoom = false;
     ++L.ask.serial;
     L.rooms.clear();
     L.listed = false;
@@ -1190,7 +1200,7 @@ void LobbyRestart()
         SetEnv("DREAMBOUND_NET_TURN", turn.c_str());
     }
     // carried into the session for netplay.info
-    SetEnv("DREAMBOUND_NET_ROOM", LobbyCodeText(L.code).c_str());
+    SetEnv("DREAMBOUND_NET_ROOM", L.isPrivate ? "private" : LobbyCodeText(L.code).c_str());
     SetEnv("DREAMBOUND_NET_NAMES", JoinNames().c_str());
     std::string mods = "netplay";
     std::string codeOk;
@@ -1323,9 +1333,21 @@ void OnRoom(const uint8_t* p, size_t n)
     if (!keys && L.phase != LobbyPhase::InRoom) {
         MenuLog("room server sent no keys, too old for this version");
     }
+    const size_t flagsAt = kKeys + 4 * sizeof(PairKey);
+    const bool hidden = n > flagsAt && (p[flagsAt] & kRoomPrivate);
+    if (L.phase == LobbyPhase::Hosting && L.wantPrivate && !hidden) {
+        MenuLog("room server can't do private rooms, closing it");
+        L.code = Get32(p + 6);
+        SendCode(kLeave);
+        Reset();
+        L.note = LobbyNote::Lost;
+        return;
+    }
     if (L.phase == LobbyPhase::Searching || L.phase == LobbyPhase::Hosting) {
         L.phase = LobbyPhase::InRoom;
+        MenuLog(hidden ? "private room" : "public room");
     }
+    L.isPrivate = hidden;
     L.code = Get32(p + 6);
     L.slot = p[10];
     L.started = p[11] != 0;
@@ -1805,7 +1827,7 @@ bool LobbyTakeBootError()
     return true;
 }
 
-bool LobbyHost()
+bool LobbyHost(bool hidden)
 {
     if (!OpenSocket()) {
         return false;
@@ -1818,10 +1840,44 @@ bool LobbyHost()
     L.mods = ModText(RunningMods(true));
     L.haveMods = true;
     MenuLog("our mods for the room: %s", L.mods.empty() ? "none" : L.mods.c_str());
+    L.wantPrivate = hidden;
     L.phase = LobbyPhase::Hosting;
     L.lastMm = Clock::now();
     L.lastList = {};
     return true;
+}
+
+void LobbyAskHost()
+{
+    LobbyAsk ask;
+    ask.title = "Who can join?";
+    ask.lines = {"Anyone:",
+                 "Your room shows up in the room list.",
+                 "",
+                 "Friends only:",
+                 "Your room is hidden. People need your room code",
+                 "to get in."};
+    ask.no = "Anyone";
+    ask.yes = "Friends only";
+    Ask(ask, 0);
+    L.askRoom = true;
+}
+
+bool LobbyAsksHost()
+{
+    return L.asking && L.askRoom;
+}
+
+void LobbyDropAsk()
+{
+    L.asking = false;
+    L.askRoom = false;
+    ++L.ask.serial;
+}
+
+bool LobbyPrivate()
+{
+    return L.phase == LobbyPhase::InRoom && L.isPrivate;
 }
 
 bool LobbyBrowse()
@@ -2147,6 +2203,11 @@ const LobbyAsk* LobbyQuestion()
 void LobbyAnswer(bool yes)
 {
     if (!L.asking) {
+        return;
+    }
+    if (L.askRoom) {
+        LobbyDropAsk();
+        LobbyHost(yes);
         return;
     }
     L.asking = false;

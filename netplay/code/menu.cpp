@@ -1366,7 +1366,8 @@ bool PageDecide(WcCpu* cpu)
         return true;
     }
     if (at == "Host" || at == "NHost") {
-        return LobbyHost();
+        LobbyAskHost();
+        return true;
     }
     if (at == "Join") {
         if (!LobbyBrowse()) {
@@ -1416,6 +1417,11 @@ bool PageDecide(WcCpu* cpu)
 void PageCancel(WcCpu* cpu)
 {
     if (g_page.ask) {
+        // back out, no room
+        if (LobbyAsksHost()) {
+            LobbyDropAsk();
+            return;
+        }
         LobbyAnswer(false);
         return;
     }

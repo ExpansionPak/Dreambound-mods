@@ -909,7 +909,8 @@ int NetplayInfoExport(NetplayInfo* out)
         out->self = 0xFF;
         names = LobbyNames();
         out->players = static_cast<uint32_t>(names.size());
-        room = LobbyCode();
+        // discord would show it to everyone
+        room = LobbyPrivate() ? "private" : LobbyCode();
     } else {
         return 1;
     }
