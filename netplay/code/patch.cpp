@@ -1,6 +1,7 @@
 // menu archives built at boot from the user's disc + patch/, written to our files/
 // files/ is only mounted while netplay is on
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -134,19 +135,107 @@ std::optional<Bytes> Lz11Decode(const Bytes& d)
     return out;
 }
 
-// literals only, the game doesn't care
-Bytes Lz11Store(const Bytes& d)
+// quitting a stage loads the title menu while the pause menu is still being freed.
+// it has to stay about as small as nintendo's or it lands on the pause menu's textures
+Bytes Lz11Encode(const Bytes& d)
 {
+    constexpr size_t kMin = 3;
+    constexpr size_t kMax = 0xFFFF + 0x111;
+    constexpr size_t kWindow = 4096;
+    constexpr int kTries = 256;
+    const size_t size = d.size();
     Bytes out;
-    out.reserve(d.size() + d.size() / 8 + 16);
-    if (d.size() < (1u << 24)) {
-        out = {0x11, uint8_t(d.size()), uint8_t(d.size() >> 8), uint8_t(d.size() >> 16)};
+    out.reserve(size / 4 + 16);
+    if (size < (1u << 24)) {
+        out = {0x11, uint8_t(size), uint8_t(size >> 8), uint8_t(size >> 16)};
     } else {
-        out = {0x11, 0, 0, 0, uint8_t(d.size()), uint8_t(d.size() >> 8), uint8_t(d.size() >> 16), uint8_t(d.size() >> 24)};
+        out = {0x11, 0, 0, 0, uint8_t(size), uint8_t(size >> 8), uint8_t(size >> 16), uint8_t(size >> 24)};
     }
-    for (size_t i = 0; i < d.size(); i += 8) {
+    std::vector<int32_t> head(1u << 15, -1);
+    std::vector<int32_t> prev(kWindow, -1);
+    size_t added = 0;
+    auto add = [&](size_t to) {
+        for (; added < to; ++added) {
+            if (added + kMin <= size) {
+                const uint32_t h = ((d[added] << 16 | d[added + 1] << 8 | d[added + 2]) * 0x9E3779B1u) >> 17;
+                prev[added % kWindow] = head[h];
+                head[h] = static_cast<int32_t>(added);
+            }
+        }
+    };
+    struct Match {
+        size_t n = 0;
+        size_t disp = 0;
+    };
+    auto find = [&](size_t at) {
+        Match best;
+        add(at);
+        if (at + kMin > size) {
+            return best;
+        }
+        const size_t most = std::min(size - at, kMax);
+        const uint32_t h = ((d[at] << 16 | d[at + 1] << 8 | d[at + 2]) * 0x9E3779B1u) >> 17;
+        int32_t c = head[h];
+        for (int t = 0; t < kTries && c >= 0 && at - c <= kWindow; ++t) {
+            const size_t disp = at - c;
+            // 1 breaks the game's 16 bit unpacker
+            if (disp > 1 && (best.n == 0 || d[c + best.n] == d[at + best.n])) {
+                size_t n = 0;
+                while (n < most && d[c + n] == d[at + n]) {
+                    ++n;
+                }
+                if (n > best.n) {
+                    best = {n, disp};
+                    if (n == most) {
+                        break;
+                    }
+                }
+            }
+            const int32_t next = prev[c % kWindow];
+            if (next >= c) {
+                break;
+            }
+            c = next;
+        }
+        if (best.n < kMin) {
+            best = {};
+        }
+        return best;
+    };
+    size_t i = 0;
+    Match m = find(0);
+    while (i < size) {
+        const size_t flags = out.size();
         out.push_back(0);
-        out.insert(out.end(), d.begin() + i, d.begin() + std::min(d.size(), i + 8));
+        for (int b = 0; b < 8 && i < size; ++b) {
+            Match next;
+            const bool peek = m.n != 0 && m.n < 64 && i + 1 < size;
+            if (peek) {
+                next = find(i + 1);
+            }
+            if (m.n == 0 || next.n > m.n) {
+                out.push_back(d[i++]);
+                m = peek ? next : find(i);
+                continue;
+            }
+            out[flags] |= uint8_t(0x80 >> b);
+            const size_t disp = m.disp - 1;
+            if (m.n <= 0x10) {
+                out.push_back(uint8_t((m.n - 1) << 4 | disp >> 8));
+            } else if (m.n <= 0x110) {
+                const size_t n = m.n - 0x11;
+                out.push_back(uint8_t(n >> 4));
+                out.push_back(uint8_t(n << 4 | disp >> 8));
+            } else {
+                const size_t n = m.n - 0x111;
+                out.push_back(uint8_t(0x10 | n >> 12));
+                out.push_back(uint8_t(n >> 4));
+                out.push_back(uint8_t(n << 4 | disp >> 8));
+            }
+            out.push_back(uint8_t(disp));
+            i += m.n;
+            m = find(i);
+        }
     }
     return out;
 }
@@ -492,7 +581,8 @@ struct Job {
 
 std::string StampOf(const Bytes& manifest, const fs::path& disc, const std::vector<Job>& jobs)
 {
-    std::string s = std::to_string(Fnv(manifest)) + "\n" + disc.u8string() + "\n";
+    // packed = rebuilt once for everyone who has the old 10 MB ones
+    std::string s = "packed\n" + std::to_string(Fnv(manifest)) + "\n" + disc.u8string() + "\n";
     std::error_code ec;
     for (const Job& j : jobs) {
         const fs::path p = disc / fs::u8path(j.archive);
@@ -636,7 +726,7 @@ void PatchFiles(const char* root)
             }
             Put(arc, op.member, std::move(*data));
         }
-        if (ok && WriteFile(target, Lz11Store(U8Build(arc)))) {
+        if (ok && WriteFile(target, Lz11Encode(U8Build(arc)))) {
             ++done;
         }
     }
