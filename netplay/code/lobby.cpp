@@ -867,6 +867,10 @@ void Receive()
         msg.msg_controllen = sizeof(ctrl);
         const ssize_t n = recvmsg(L.sock, &msg, 0);
         auto arrived = Clock::now();
+        // nothing read, ctrl is junk
+        if (n <= 0) {
+            return;
+        }
         for (cmsghdr* c = CMSG_FIRSTHDR(&msg); c; c = CMSG_NXTHDR(&msg, c)) {
             if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_TIMESTAMPNS) {
                 timespec ts{};
