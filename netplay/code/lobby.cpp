@@ -3,6 +3,7 @@
 
 #include "https.h"
 #include "lobby.h"
+#include "turn.h"
 #include "mods.h"
 #include "wc_mod_api.h"
 
@@ -74,6 +75,12 @@ constexpr uint8_t kRooms = 0x82;
 constexpr uint8_t kError = 0x83;
 constexpr uint8_t kRelay = 6;
 constexpr uint8_t kRelayed = 0x84;
+// cloudflare relay, https only: ask for a password, tell our relay address
+constexpr uint8_t kTurn = 6;
+constexpr uint8_t kTurnAt = 7;
+constexpr uint8_t kTurnKey = 0x85;
+constexpr auto kTurnAskEvery = std::chrono::seconds(2);
+constexpr const char* kTurnServer = "turn.cloudflare.com:3478";
 // no direct path by then: ask for a relay
 constexpr auto kRelayAfter = std::chrono::seconds(3);
 constexpr auto kRelayAskEvery = std::chrono::seconds(1);
@@ -96,6 +103,8 @@ constexpr uint32_t kModWindow = 48;
 constexpr uint32_t kModMax = 80u << 20;
 // host answers one guest at most this often, ~12 MB/s
 constexpr auto kModPace = std::chrono::milliseconds(4);
+// cloudflare drops more than ~50 Mbit
+constexpr auto kModPaceTurn = std::chrono::milliseconds(16);
 constexpr auto kModRetry = std::chrono::milliseconds(150);
 
 // bump when lockstep, save sync or the menu archives change
@@ -194,6 +203,9 @@ struct Lobby {
     std::array<uint8_t, 12> stunId{};
     std::array<uint8_t, 8> token{};
     uint32_t stunAsked = 0;
+    // relay: last ask, turned down for this room
+    Clock::time_point turnAsked{};
+    bool noTurn = false;
     Clock::time_point lastStun{};
     uint32_t fp = 0;
     LobbyPhase phase = LobbyPhase::Idle;
@@ -284,14 +296,14 @@ sockaddr_in GetAddr(const uint8_t* p)
 
 bool Same(const sockaddr_in& a, const sockaddr_in& b)
 {
-    return a.sin_addr.s_addr == b.sin_addr.s_addr && a.sin_port == b.sin_port;
+    return a.sin_addr.s_addr == b.sin_addr.s_addr && a.sin_port == b.sin_port && ViaTurn(a) == ViaTurn(b);
 }
 
 std::string AddrText(const sockaddr_in& a)
 {
     char ip[INET_ADDRSTRLEN] = {};
     inet_ntop(AF_INET, &a.sin_addr, ip, sizeof(ip));
-    return std::string(ip) + ":" + std::to_string(ntohs(a.sin_port));
+    return (ViaTurn(a) ? "turn:" : "") + std::string(ip) + ":" + std::to_string(ntohs(a.sin_port));
 }
 
 std::string CodeText(uint32_t code)
@@ -409,6 +421,12 @@ bool OpenSocket()
 {
     // every time, picks up a name changed in the launcher
     ReadConfig();
+    // one relay per port
+    if (L.sock >= 0 && TurnUsed()) {
+        CloseSock(L.sock);
+        L.sock = -1;
+        TurnForget();
+    }
     if (L.sock >= 0) {
         return true;
     }
@@ -469,6 +487,10 @@ bool OpenSocket()
 
 void Send(const sockaddr_in& to, const std::vector<uint8_t>& b)
 {
+    if (ViaTurn(to)) {
+        TurnSend(L.sock, to, b.data(), b.size());
+        return;
+    }
     sendto(L.sock, reinterpret_cast<const char*>(b.data()), static_cast<int>(b.size()), 0, reinterpret_cast<const sockaddr*>(&to), sizeof(to));
 }
 
@@ -589,6 +611,11 @@ void Reset()
     L.slot = 0;
     L.started = false;
     L.members = {};
+    if (L.sock >= 0) {
+        TurnClose(L.sock);
+    }
+    L.turnAsked = {};
+    L.noTurn = false;
     L.save.clear();
     L.saveTotal = 0;
     L.saveHave = 0;
@@ -820,7 +847,7 @@ void OnModAsk(const uint8_t* p, size_t n, const sockaddr_in& from)
     }
     const auto who = std::find_if(L.members.begin(), L.members.end(), [&](const Member& m) { return m.present && m.reachable && Same(m.heard, from); });
     const auto now = Clock::now();
-    if (who == L.members.end() || now - who->lastModAsk < kModPace) {
+    if (who == L.members.end() || now - who->lastModAsk < (ViaTurn(who->heard) ? kModPaceTurn : kModPace)) {
         return;
     }
     who->lastModAsk = now;
@@ -1094,6 +1121,12 @@ void LobbyRestart()
     SetEnv("DREAMBOUND_NET_SLOT", std::to_string(mySlot).c_str());
     SetEnv("DREAMBOUND_NET_PEERS", peers.c_str());
     SetEnv("DREAMBOUND_NET_DELAY", std::to_string(L.sessionDelay).c_str());
+    const std::string turn = TurnSave();
+    if (turn.empty()) {
+        UnsetEnv("DREAMBOUND_NET_TURN");
+    } else {
+        SetEnv("DREAMBOUND_NET_TURN", turn.c_str());
+    }
     // carried into the session for netplay.info
     SetEnv("DREAMBOUND_NET_ROOM", LobbyCodeText(L.code).c_str());
     SetEnv("DREAMBOUND_NET_NAMES", JoinNames().c_str());
@@ -1209,6 +1242,14 @@ void SpawnSelf()
 
 namespace {
 
+void SendTurnAt(const sockaddr_in& at)
+{
+    auto b = MmHeader(kTurnAt);
+    Put32(b, L.code);
+    PutAddr(b, at);
+    SendMm(b);
+}
+
 void OnRoom(const uint8_t* p, size_t n)
 {
     if (n < 13 + 4 * 13) {
@@ -1233,7 +1274,61 @@ void OnRoom(const uint8_t* p, size_t n)
         m.present = present;
         m.pub = pub;
         m.local = GetAddr(e + 7);
+        const uint8_t* at = p + 13 + 4 * 13 + i * 6;
+        if (n < 13 + 4 * 19) {
+            continue;
+        }
+        const sockaddr_in relay = GetAddr(at);
+        if (i == L.slot) {
+            // room doesn't know our relay yet
+            sockaddr_in ours{};
+            if (TurnAddress(ours) && !Same(ours, relay)) {
+                SendTurnAt(ours);
+            }
+        } else if (i < L.slot && relay.sin_port && !Same(relay, m.relay)) {
+            m.relay = relay;
+            MenuLog("player %u has a relay", i + 1);
+        }
     }
+}
+
+// the earlier slot brings the relay
+void AskTurn(Clock::time_point now)
+{
+    bool need = false;
+    for (uint32_t i = L.slot + 1; i < 4; ++i) {
+        const Member& m = L.members[i];
+        if (m.present && !m.direct && now - m.joinedAt > kRelayAfter) {
+            need = true;
+            TurnPermit(m.pub);
+        }
+    }
+    if (need && !TurnUsed() && !L.noTurn && now - L.turnAsked > kTurnAskEvery) {
+        L.turnAsked = now;
+        SendCode(kTurn);
+    }
+    const bool had = TurnActive();
+    TurnTick(L.sock);
+    if (had && !TurnActive()) {
+        L.noTurn = true;
+    }
+}
+
+void OnTurnKey(const uint8_t* p, size_t n)
+{
+    if (n < 8 || n < 8u + p[6] || n < 8u + p[6] + p[7 + p[6]] || TurnUsed() || L.phase != LobbyPhase::InRoom) {
+        return;
+    }
+    const std::string user(reinterpret_cast<const char*>(p + 7), p[6]);
+    const std::string pass(reinterpret_cast<const char*>(p + 8 + p[6]), p[7 + p[6]]);
+    sockaddr_in server{};
+    if (user.empty() || !Resolve(kTurnServer, server)) {
+        MenuLog("no relay right now");
+        L.noTurn = true;
+        return;
+    }
+    MenuLog("no direct way to everyone, asking for a relay");
+    TurnStart(server, user, pass);
 }
 
 bool ForceRelay()
@@ -1330,7 +1425,7 @@ void OnHello(const uint8_t* p, size_t n, const sockaddr_in& from, Clock::time_po
             }
         }
     }
-    const bool viaRelay = m.relay.sin_port && Same(from, m.relay);
+    const bool viaRelay = ViaTurn(from) || (m.relay.sin_port && Same(from, m.relay));
     if (!viaRelay && ForceRelay()) {
         return;
     }
@@ -1397,8 +1492,10 @@ void OnMm(const uint8_t* buf, size_t n)
         return;
     }
     L.lastMm = Clock::now();
-    if (buf[5] == kRelayed) {
+    if (buf[5] == kRelayed && !L.https) {
         OnRelayed(buf, n);
+    } else if (buf[5] == kTurnKey && L.https) {
+        OnTurnKey(buf, n);
     } else if (buf[5] == kRoom && L.phase != LobbyPhase::Browsing) {
         OnRoom(buf, n);
     } else if (buf[5] == kRooms && L.phase == LobbyPhase::Browsing && n >= 7) {
@@ -1434,7 +1531,7 @@ void Receive()
         sockaddr_in from{};
 #ifdef _WIN32
         SockLen len = sizeof(from);
-        const int n = recvfrom(L.sock, reinterpret_cast<char*>(buf), sizeof(buf), 0, reinterpret_cast<sockaddr*>(&from), &len);
+        int n = recvfrom(L.sock, reinterpret_cast<char*>(buf), sizeof(buf), 0, reinterpret_cast<sockaddr*>(&from), &len);
         const auto arrived = Clock::now();
 #else
         socklen_t len = sizeof(from);
@@ -1447,7 +1544,7 @@ void Receive()
         msg.msg_iovlen = 1;
         msg.msg_control = ctrl;
         msg.msg_controllen = sizeof(ctrl);
-        const ssize_t n = recvmsg(L.sock, &msg, 0);
+        ssize_t n = recvmsg(L.sock, &msg, 0);
         auto arrived = Clock::now();
         // nothing read, ctrl is junk
         if (n <= 0) {
@@ -1468,6 +1565,11 @@ void Receive()
 #endif
         if (n <= 0) {
             return;
+        }
+        std::memset(from.sin_zero, 0, sizeof(from.sin_zero));
+        size_t inner = static_cast<size_t>(n);
+        if (TurnTake(buf, inner, from)) {
+            n = static_cast<int>(inner);
         }
         if (Same(from, L.mm)) {
             if (L.https) {
@@ -1537,6 +1639,9 @@ void Punch(uint8_t extra = 0)
             Send(m.heard, b);
             continue;
         }
+        if (ViaTurn(m.heard)) {
+            Send(m.heard, b);
+        }
         Send(m.pub, b);
         if (m.local.sin_addr.s_addr && !Same(m.local, m.pub)) {
             Send(m.local, b);
@@ -1601,7 +1706,7 @@ void LobbyErrorRelaunch(bool showLater)
 {
     SaveBack();
     UnsetEnv(kSaveBackEnv);
-    for (const char* name : {"DREAMBOUND_NET_SLOT", "DREAMBOUND_NET_PEERS", "DREAMBOUND_NET_DELAY", "DREAMBOUND_NAND_ROOT"}) {
+    for (const char* name : {"DREAMBOUND_NET_SLOT", "DREAMBOUND_NET_PEERS", "DREAMBOUND_NET_DELAY", "DREAMBOUND_NET_TURN", "DREAMBOUND_NAND_ROOT"}) {
         UnsetEnv(name);
     }
     for (const char* name : {"DREAMBOUND_SESSION_MODS", "DREAMBOUND_MODS_EXTRA", "DREAMBOUND_MODS_CODE_OK"}) {
@@ -1838,6 +1943,9 @@ void LobbyPoll()
         b.push_back(static_cast<uint8_t>(L.slot));
         b.push_back(static_cast<uint8_t>(i));
         SendMm(b);
+    }
+    if (L.https) {
+        AskTurn(now);
     }
     if (now - L.lastPunch > kPunchEvery) {
         L.lastPunch = now;

@@ -39,6 +39,7 @@ void LobbyErrorRelaunch(bool showLater);
 void LobbyOnExit();
 #include "lobby.h"
 #include "netplay_api.h"
+#include "turn.h"
 #include <vector>
 
 namespace {
@@ -160,6 +161,14 @@ uint32_t Get32(const uint8_t* p)
 
 bool ParseAddr(const std::string& text, sockaddr_storage& out, SockLen& len)
 {
+    // through our relay
+    if (text.rfind("turn:", 0) == 0) {
+        if (!ParseAddr(text.substr(5), out, len) || out.ss_family != AF_INET) {
+            return false;
+        }
+        MarkTurn(reinterpret_cast<sockaddr_in&>(out));
+        return true;
+    }
     const size_t colon = text.rfind(':');
     if (colon == std::string::npos) {
         return false;
@@ -350,6 +359,10 @@ void SendTo(uint32_t p, bool bye = false)
         PutInput(buf, me.inputs[f % kRing]);
         b.insert(b.end(), buf, buf + kInputBytes);
     }
+    if (peer.addr.ss_family == AF_INET && ViaTurn(reinterpret_cast<const sockaddr_in&>(peer.addr))) {
+        TurnSend(g.sock, reinterpret_cast<const sockaddr_in&>(peer.addr), b.data(), b.size());
+        return;
+    }
     sendto(g.sock, reinterpret_cast<const char*>(b.data()), static_cast<int>(b.size()), 0,
            reinterpret_cast<const sockaddr*>(&peer.addr), peer.addrLen);
 }
@@ -362,6 +375,7 @@ void SendAll()
         }
     }
     g.lastSend = Clock::now();
+    TurnTick(g.sock);
 }
 
 // leaving, peers drop us right away
@@ -377,6 +391,7 @@ void SendBye()
             }
         }
     }
+    TurnClose(g.sock);
 }
 
 void CheckHash(uint32_t p, uint32_t win)
@@ -400,10 +415,18 @@ void Receive()
     for (;;) {
         sockaddr_storage from{};
         SockLen fromLen = sizeof(from);
-        const auto n = recvfrom(g.sock, reinterpret_cast<char*>(buf), sizeof(buf), 0,
+        auto n = recvfrom(g.sock, reinterpret_cast<char*>(buf), sizeof(buf), 0,
                                 reinterpret_cast<sockaddr*>(&from), &fromLen);
         if (n <= 0) {
             return;
+        }
+        if (from.ss_family == AF_INET) {
+            auto& in = reinterpret_cast<sockaddr_in&>(from);
+            std::memset(in.sin_zero, 0, sizeof(in.sin_zero));
+            size_t inner = static_cast<size_t>(n);
+            if (TurnTake(buf, inner, in)) {
+                n = static_cast<int>(inner);
+            }
         }
         if (static_cast<size_t>(n) < kHeader || Get32(buf) != kMagic || buf[4] != kVersion) {
             continue;
@@ -472,6 +495,10 @@ void HashSlice()
             const uint8_t* host = api->host_pointer(r.guest);
             if (host) {
                 for (uint64_t i = lo - base; i + 8 <= hi - base; i += 8) {
+                    // copy protection leftovers, one byte is the start second
+                    if (r.guest + i >= 0x80003800u && r.guest + i < 0x80003880u) {
+                        continue;
+                    }
                     uint64_t w;
                     std::memcpy(&w, host + i, 8);
                     h = (h ^ w) * 0x100000001b3ull;
@@ -873,6 +900,9 @@ extern "C" WC_MOD_EXPORT int wc_mod_init(const WcModApi* modApi, const WcModInfo
     }
 #endif
     g.root = info->root;
+    if (const char* turn = std::getenv("DREAMBOUND_NET_TURN")) {
+        TurnLoad(turn);
+    }
     if (!Configure(info->root) || !OpenSocket()) {
         return 0;
     }
